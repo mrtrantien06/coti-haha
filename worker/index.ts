@@ -1,13 +1,175 @@
+interface D1PreparedStatementLike {
+  bind: (...values: unknown[]) => D1PreparedStatementLike;
+  first: <T = Record<string, unknown>>() => Promise<T | null>;
+  run: () => Promise<{ success: boolean }>;
+}
+
+interface D1DatabaseLike {
+  prepare: (query: string) => D1PreparedStatementLike;
+  exec: (query: string) => Promise<unknown>;
+}
+
 interface Env {
   ASSETS: {
     fetch: (request: Request) => Promise<Response>;
   };
+  DB?: D1DatabaseLike;
+  FIREBASE_PROJECT_ID?: string;
 }
 
 interface GoogleDictEntry {
   pos: string;
   terms: string[];
   backTranslations?: string[];
+}
+
+interface VerifiedFirebaseUser {
+  uid: string;
+  email: string;
+  name: string;
+  picture?: string;
+  projectId: string;
+}
+
+interface JwkKey extends JsonWebKey {
+  kid?: string;
+  alg?: string;
+}
+
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+let cachedJwks: { keys: JwkKey[]; expiresAt: number } | null = null;
+let schemaReady = false;
+
+function base64UrlToUint8Array(input: string): Uint8Array<ArrayBuffer> {
+  const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+  const binary = atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const bytes = base64UrlToUint8Array(segment);
+  const text = new TextDecoder('utf-8').decode(bytes);
+  return JSON.parse(text) as T;
+}
+
+async function getFirebasePublicJwks(): Promise<JwkKey[]> {
+  const now = Date.now();
+  if (cachedJwks && cachedJwks.expiresAt > now) {
+    return cachedJwks.keys;
+  }
+
+  const res = await fetch(FIREBASE_JWKS_URL, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) {
+    throw new Error(`Không tải được khóa công khai Firebase (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as { keys?: JwkKey[] };
+  const keys = Array.isArray(data.keys) ? data.keys : [];
+
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.min(21600, Math.max(300, Number(maxAgeMatch[1]))) : 3600;
+  cachedJwks = { keys, expiresAt: now + maxAgeSec * 1000 };
+  return keys;
+}
+
+async function verifyFirebaseIdToken(
+  token: string,
+  pinnedProjectId?: string
+): Promise<VerifiedFirebaseUser> {
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Firebase token không đúng định dạng JWT.');
+  }
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Thuật toán ký Firebase token không hợp lệ.');
+  }
+
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    name?: string;
+    picture?: string;
+  }>(payloadB64);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128) {
+    throw new Error('Thiếu mã người dùng trong Firebase token.');
+  }
+  if (!payload.exp || payload.exp <= nowSec - 30) {
+    throw new Error('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+  }
+  if (payload.iat && payload.iat > nowSec + 120) {
+    throw new Error('Thời gian cấp token không hợp lệ.');
+  }
+
+  const aud = (payload.aud ?? '').trim();
+  if (!aud || !/^[a-z0-9-]+$/i.test(aud)) {
+    throw new Error('Firebase project ID (aud) không hợp lệ.');
+  }
+  if (pinnedProjectId && pinnedProjectId.trim() && aud !== pinnedProjectId.trim()) {
+    throw new Error('Token không khớp với Firebase Project của ứng dụng.');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${aud}`) {
+    throw new Error('Nguồn phát hành token (iss) không hợp lệ.');
+  }
+
+  const keys = await getFirebasePublicJwks();
+  const jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    throw new Error('Không tìm thấy khóa công khai tương ứng để xác minh token.');
+  }
+
+  const cryptoKey = await crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+
+  const signingInput = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const signatureBytes = base64UrlToUint8Array(signatureB64);
+  const valid = await crypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    signatureBytes,
+    signingInput
+  );
+
+  if (!valid) {
+    throw new Error('Chữ ký xác thực Firebase token không hợp lệ.');
+  }
+
+  return {
+    uid: payload.sub,
+    email: payload.email ?? '',
+    name: payload.name ?? (payload.email ? payload.email.split('@')[0] : 'Học viên'),
+    picture: payload.picture,
+    projectId: aud,
+  };
+}
+
+async function ensureSyncSchema(db: D1DatabaseLike): Promise<void> {
+  if (schemaReady) return;
+  await db.exec(
+    'CREATE TABLE IF NOT EXISTS user_sync_state (uid TEXT PRIMARY KEY, email TEXT NOT NULL DEFAULT "", display_name TEXT NOT NULL DEFAULT "", cards_json TEXT NOT NULL, progress_json TEXT NOT NULL, updated_at INTEGER NOT NULL);'
+  );
+  schemaReady = true;
 }
 
 async function fetchGoogleTranslate(text: string, sl: string, tl: string) {
@@ -106,10 +268,18 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+function extractBearerToken(request: Request): string | null {
+  const auth = request.headers.get('Authorization') || '';
+  if (!auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  return token || null;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    // 1. Live translation proxy
     if (url.pathname === '/api/translate') {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204 });
@@ -139,6 +309,120 @@ export default {
         return jsonResponse(
           { error: err instanceof Error ? err.message : 'Translation upstream unavailable' },
           502
+        );
+      }
+    }
+
+    // 2. Cloudflare D1 sync health check
+    if (url.pathname === '/api/sync/status') {
+      if (request.method !== 'GET') {
+        return jsonResponse({ error: 'Method Not Allowed' }, 405);
+      }
+      return jsonResponse({
+        d1Bound: Boolean(env.DB),
+        projectIdPinned: Boolean(env.FIREBASE_PROJECT_ID?.trim()),
+      });
+    }
+
+    // 3. Authenticated Cloudflare D1 User Sync (GET / PUT /api/sync)
+    if (url.pathname === '/api/sync') {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204 });
+      }
+      if (!env.DB) {
+        return jsonResponse(
+          {
+            d1Bound: false,
+            error:
+              'Chưa gắn Cloudflare D1 binding tên "DB" cho Worker này. Dữ liệu vẫn đang lưu an toàn trên trình duyệt.',
+          },
+          503
+        );
+      }
+
+      const token = extractBearerToken(request);
+      if (!token) {
+        return jsonResponse({ error: 'Thiếu Authorization Bearer token.' }, 401);
+      }
+
+      let user: VerifiedFirebaseUser;
+      try {
+        user = await verifyFirebaseIdToken(token, env.FIREBASE_PROJECT_ID);
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Xác thực Firebase thất bại.' },
+          401
+        );
+      }
+
+      try {
+        await ensureSyncSchema(env.DB);
+
+        if (request.method === 'GET') {
+          const row = await env.DB.prepare(
+            'SELECT cards_json, progress_json, updated_at FROM user_sync_state WHERE uid = ?'
+          )
+            .bind(user.uid)
+            .first<{ cards_json: string; progress_json: string; updated_at: number }>();
+
+          if (!row) {
+            return jsonResponse({ d1Bound: true, exists: false, updatedAt: 0 }, 200);
+          }
+
+          return jsonResponse(
+            {
+              d1Bound: true,
+              exists: true,
+              cards: JSON.parse(row.cards_json),
+              progress: JSON.parse(row.progress_json),
+              updatedAt: row.updated_at,
+            },
+            200
+          );
+        }
+
+        if (request.method === 'PUT') {
+          const rawBody = await request.text();
+          if (rawBody.length > 2_000_000) {
+            return jsonResponse({ error: 'Dữ liệu đồng bộ vượt quá 2 MB.' }, 413);
+          }
+          const parsed = JSON.parse(rawBody) as {
+            cards?: unknown;
+            progress?: unknown;
+          };
+          if (!Array.isArray(parsed.cards) || !parsed.progress || typeof parsed.progress !== 'object') {
+            return jsonResponse({ error: 'Định dạng dữ liệu cards/progress không hợp lệ.' }, 400);
+          }
+
+          const updatedAt = Date.now();
+          await env.DB.prepare(
+            `INSERT INTO user_sync_state (uid, email, display_name, cards_json, progress_json, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(uid) DO UPDATE SET
+               email = excluded.email,
+               display_name = excluded.display_name,
+               cards_json = excluded.cards_json,
+               progress_json = excluded.progress_json,
+               updated_at = excluded.updated_at`
+          )
+            .bind(
+              user.uid,
+              user.email,
+              user.name,
+              JSON.stringify(parsed.cards),
+              JSON.stringify(parsed.progress),
+              updatedAt
+            )
+            .run();
+
+          return jsonResponse({ ok: true, d1Bound: true, updatedAt }, 200);
+        }
+
+        return jsonResponse({ error: 'Method Not Allowed' }, 405);
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Lỗi đọc/ghi Cloudflare D1.' },
+          500
         );
       }
     }

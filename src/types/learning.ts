@@ -140,7 +140,7 @@ export interface AuthUser {
   name: string;
   email: string;
   picture?: string;
-  provider: 'google' | 'local';
+  provider: 'google' | 'email' | 'local';
   signedInAt: number;
   lastCloudSyncAt?: number;
 }

@@ -12,14 +12,80 @@ import {
   Sun,
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
-import { GoogleAuthModal, GoogleGIcon } from './components/GoogleAuthModal';
 import {
   SelectionTranslator,
   TARGET_MODE_OPTIONS,
   type SelectionTriggerMode,
 } from './components/SelectionTranslator';
-import { clearAuthUser, loadAuthUser, saveAuthUser } from './lib/googleAuth';
+import {
+  checkD1Status,
+  mergeLearningStates,
+  pullStateFromD1,
+  pushStateToD1,
+  type D1StatusInfo,
+} from './lib/d1Sync';
 import type { QuickTargetMode } from './lib/translator';
+
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+
+function GoogleGIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
+}
+
+function readLocalProfileFallback(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem('coti.local.user.v1');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AuthUser>;
+    if (parsed.id && parsed.name && parsed.provider === 'local') {
+      return {
+        id: parsed.id,
+        name: parsed.name,
+        email: parsed.email || 'Hồ sơ cục bộ trên máy này',
+        provider: 'local',
+        signedInAt: parsed.signedInAt || Date.now(),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function hasSavedFirebaseConfig(): boolean {
+  const envOk = Boolean(
+    (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim() &&
+      (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() &&
+      (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim()
+  );
+  if (envOk) return true;
+  try {
+    return Boolean(localStorage.getItem('coti.firebase.config.v1'));
+  } catch {
+    return false;
+  }
+}
 
 const TranslatorView = lazy(() =>
   import('./components/TranslatorView').then((m) => ({ default: m.TranslatorView }))
@@ -181,12 +247,28 @@ export default function App() {
   const [translatorQuery, setTranslatorQuery] = useState<string>('');
   const [translatorNonce, setTranslatorNonce] = useState<number>(0);
 
-  const [authUser, setAuthUser] = useState<AuthUser | null>(() => loadAuthUser());
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => readLocalProfileFallback());
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [fbConfigNonce, setFbConfigNonce] = useState<number>(0);
 
-  const [cards, setCards] = useState<SrsCard[]>(() => loadCards(loadAuthUser()?.id));
+  const [d1Status, setD1Status] = useState<D1StatusInfo>({
+    d1Bound: false,
+    projectIdPinned: false,
+    reachable: false,
+  });
+  const [syncState, setSyncState] = useState<
+    'idle' | 'syncing' | 'synced' | 'local-only' | 'error'
+  >('idle');
+  const [lastSyncAt, setLastSyncAt] = useState<number | undefined>(undefined);
+  const [syncError, setSyncError] = useState<string>('');
+  const hydratedUidRef = useRef<string | null>(null);
+  const syncDebounceRef = useRef<number | null>(null);
+
+  const [cards, setCards] = useState<SrsCard[]>(() =>
+    loadCards(readLocalProfileFallback()?.id)
+  );
   const [progress, setProgress] = useState<LearnerProgress>(() =>
-    loadProgress(loadAuthUser()?.id)
+    loadProgress(readLocalProfileFallback()?.id)
   );
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadInitialTheme());
   const [quickPrefs, setQuickPrefs] = useState<QuickTranslatePrefs>(() =>
@@ -242,57 +324,175 @@ export default function App() {
     saveProgress(progress, authUser?.id);
   }, [progress, authUser?.id]);
 
-  const handleSignedIn = useCallback(
-    (signedUser: AuthUser) => {
-      saveAuthUser(signedUser);
-      const loaded = loadOrMergeAccountData(signedUser.id);
-      setAuthUser(signedUser);
+  // Check Cloudflare D1 availability once on mount
+  useEffect(() => {
+    void checkD1Status().then((status) => {
+      setD1Status(status);
+      if (!status.d1Bound) setSyncState('local-only');
+    });
+  }, []);
+
+  // Hydrate & merge state from Cloudflare D1 after Firebase sign-in
+  const hydrateFromD1 = useCallback(
+    async (signedUser: AuthUser, localCards: SrsCard[], localProgress: LearnerProgress) => {
+      if (signedUser.provider === 'local') return;
+      setSyncState('syncing');
+      setSyncError('');
+      try {
+        const { getCurrentFirebaseIdToken } = await import('./lib/firebaseAuth');
+        const idToken = await getCurrentFirebaseIdToken();
+        if (!idToken) {
+          setSyncState('idle');
+          return;
+        }
+        const pulled = await pullStateFromD1(idToken);
+        if (!pulled.d1Bound) {
+          setD1Status((prev) => ({ ...prev, d1Bound: false }));
+          setSyncState('local-only');
+          hydratedUidRef.current = signedUser.id;
+          return;
+        }
+        setD1Status((prev) => ({ ...prev, d1Bound: true, reachable: true }));
+
+        if (pulled.exists && pulled.cards && pulled.progress) {
+          const merged = mergeLearningStates(
+            { cards: localCards, progress: localProgress },
+            { cards: pulled.cards, progress: pulled.progress }
+          );
+          setCards(merged.cards);
+          setProgress(merged.progress);
+          saveCards(merged.cards, signedUser.id);
+          saveProgress(merged.progress, signedUser.id);
+
+          const pushed = await pushStateToD1(idToken, merged.cards, merged.progress);
+          setLastSyncAt(pushed.updatedAt ?? pulled.updatedAt ?? Date.now());
+        } else {
+          const pushed = await pushStateToD1(idToken, localCards, localProgress);
+          setLastSyncAt(pushed.updatedAt ?? Date.now());
+        }
+
+        hydratedUidRef.current = signedUser.id;
+        setSyncState('synced');
+      } catch (err) {
+        hydratedUidRef.current = signedUser.id;
+        setSyncState('error');
+        setSyncError(err instanceof Error ? err.message : 'Đồng bộ Cloudflare D1 thất bại.');
+      }
+    },
+    []
+  );
+
+  // Subscribe to Firebase Auth session (lazy-loaded only when Firebase config exists)
+  useEffect(() => {
+    if (!hasSavedFirebaseConfig()) return;
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    void import('./lib/firebaseAuth').then(({ subscribeFirebaseAuth }) => {
+      if (!active) return;
+      unsub = subscribeFirebaseAuth((fbUser) => {
+        if (!active) return;
+        if (fbUser) {
+          const loaded = loadOrMergeAccountData(fbUser.id);
+          setAuthUser(fbUser);
+          setCards(loaded.cards);
+          setProgress(loaded.progress);
+          void hydrateFromD1(fbUser, loaded.cards, loaded.progress);
+        } else {
+          hydratedUidRef.current = null;
+          const localFallback = readLocalProfileFallback();
+          setAuthUser(localFallback);
+          setCards(loadCards(localFallback?.id));
+          setProgress(loadProgress(localFallback?.id));
+          setSyncState('idle');
+        }
+      });
+    });
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [fbConfigNonce, hydrateFromD1]);
+
+  // Debounced auto-sync to Cloudflare D1 whenever cards or progress change
+  useEffect(() => {
+    if (!authUser || authUser.provider === 'local') return;
+    if (!d1Status.d1Bound) return;
+    if (hydratedUidRef.current !== authUser.id) return;
+
+    if (syncDebounceRef.current !== null) {
+      window.clearTimeout(syncDebounceRef.current);
+    }
+    syncDebounceRef.current = window.setTimeout(() => {
+      void (async () => {
+        setSyncState('syncing');
+        setSyncError('');
+        try {
+          const { getCurrentFirebaseIdToken } = await import('./lib/firebaseAuth');
+          const token = await getCurrentFirebaseIdToken();
+          if (!token) return;
+          const res = await pushStateToD1(token, cards, progress);
+          if (res.ok) {
+            setLastSyncAt(res.updatedAt ?? Date.now());
+            setSyncState('synced');
+          } else if (!res.d1Bound) {
+            setSyncState('local-only');
+          }
+        } catch (err) {
+          setSyncState('error');
+          setSyncError(err instanceof Error ? err.message : 'Lỗi tự đồng bộ D1.');
+        }
+      })();
+    }, 1800);
+
+    return () => {
+      if (syncDebounceRef.current !== null) {
+        window.clearTimeout(syncDebounceRef.current);
+      }
+    };
+  }, [cards, progress, authUser, d1Status.d1Bound]);
+
+  const handleLocalProfileSignIn = useCallback(
+    (localUser: AuthUser) => {
+      try {
+        localStorage.setItem('coti.local.user.v1', JSON.stringify(localUser));
+      } catch {
+        // ignore storage errors
+      }
+      const loaded = loadOrMergeAccountData(localUser.id);
+      setAuthUser(localUser);
       setCards(loaded.cards);
       setProgress(loaded.progress);
-      showToast(
-        loaded.mergedFromGuest
-          ? `Xin chào ${signedUser.name}! Đã gộp toàn bộ thẻ & tiến độ hiện tại vào tài khoản.`
-          : `Chào mừng ${signedUser.name} trở lại!`
-      );
+      showToast(`Đã tạo hồ sơ cục bộ ${localUser.name}.`);
     },
     [showToast]
   );
 
   const handleSignOut = useCallback(() => {
-    clearAuthUser(authUser);
+    hydratedUidRef.current = null;
+    try {
+      localStorage.removeItem('coti.local.user.v1');
+    } catch {
+      // ignore storage errors
+    }
+    if (authUser && authUser.provider !== 'local') {
+      void import('./lib/firebaseAuth').then(({ signOutFirebase }) => signOutFirebase());
+    }
     setAuthUser(null);
     setCards(loadCards(null));
     setProgress(loadProgress(null));
+    setLastSyncAt(undefined);
+    setSyncState('idle');
     showToast('Đã đăng xuất. Dữ liệu tài khoản của bạn vẫn được giữ an toàn.');
   }, [authUser, showToast]);
 
-  const handleCloudPulled = useCallback(
-    (cloudCards: SrsCard[], cloudProgress: LearnerProgress, syncedAt: number) => {
-      setCards(cloudCards);
-      setProgress(cloudProgress);
-      setAuthUser((prev) => {
-        if (!prev) return prev;
-        const updated = { ...prev, lastCloudSyncAt: syncedAt };
-        saveAuthUser(updated);
-        return updated;
-      });
-      showToast(`Đã tải ${cloudCards.length} thẻ & tiến độ từ Google Drive.`);
-    },
-    [showToast]
-  );
-
-  const handleCloudPushed = useCallback(
-    (syncedAt: number) => {
-      setAuthUser((prev) => {
-        if (!prev) return prev;
-        const updated = { ...prev, lastCloudSyncAt: syncedAt };
-        saveAuthUser(updated);
-        return updated;
-      });
-      showToast('Đã sao lưu toàn bộ tiến độ lên Google Drive.');
-    },
-    [showToast]
-  );
+  const handleManualSyncNow = useCallback(() => {
+    if (!authUser || authUser.provider === 'local') return;
+    void hydrateFromD1(authUser, cards, progress).then(() => {
+      showToast('Đã đồng bộ thẻ SRS & tiến độ với Cloudflare D1.');
+    });
+  }, [authUser, cards, progress, hydrateFromD1, showToast]);
 
   // Passive daily study minute counter while tab is visible
   useEffect(() => {
@@ -569,7 +769,13 @@ export default function App() {
                     {authUser.name}
                   </div>
                   <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
-                    {authUser.provider === 'google' ? authUser.email : 'Hồ sơ cục bộ'}
+                    {authUser.provider === 'local'
+                      ? 'Hồ sơ cục bộ'
+                      : syncState === 'syncing'
+                        ? 'Đang đồng bộ D1...'
+                        : d1Status.d1Bound
+                          ? 'Đã đồng bộ Cloudflare D1'
+                          : authUser.email}
                   </div>
                 </div>
               </>
@@ -578,10 +784,10 @@ export default function App() {
                 <GoogleGIcon className="w-4 h-4 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-[var(--ink-primary)] leading-tight">
-                    Đăng nhập Google
+                    Đăng nhập Google / Email
                   </div>
                   <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
-                    Lưu tiến độ & đồng bộ Drive
+                    Đồng bộ tự động Cloudflare D1
                   </div>
                 </div>
               </>
@@ -872,19 +1078,26 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Google Account & Drive Sync Modal */}
-      <GoogleAuthModal
-        open={authModalOpen}
-        theme={theme}
-        user={authUser}
-        cards={cards}
-        progress={progress}
-        onClose={() => setAuthModalOpen(false)}
-        onSignedIn={handleSignedIn}
-        onSignOut={handleSignOut}
-        onCloudPulled={handleCloudPulled}
-        onCloudPushed={handleCloudPushed}
-      />
+      {/* Firebase Auth + Cloudflare D1 Sync Modal */}
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            open={authModalOpen}
+            user={authUser}
+            cards={cards}
+            progress={progress}
+            d1Status={d1Status}
+            syncState={syncState}
+            lastSyncAt={lastSyncAt}
+            syncError={syncError}
+            onClose={() => setAuthModalOpen(false)}
+            onFirebaseConfigUpdated={() => setFbConfigNonce((n) => n + 1)}
+            onLocalProfileSignIn={handleLocalProfileSignIn}
+            onSignOut={handleSignOut}
+            onManualSyncNow={handleManualSyncNow}
+          />
+        </Suspense>
+      )}
 
       {/* Global Floating Highlight-to-Translate Popover */}
       <SelectionTranslator
