@@ -8,11 +8,11 @@
   --paper-inset: #ECEFF4;
   --paper-hover: #F0F3F8;
 
-  /* Sumi-Navy Ink Hierarchy (4 tiers) */
+  /* Sumi-Navy Ink Hierarchy (4 tiers — WCAG AA >= 4.5:1 on canvas, surface & inset) */
   --ink-primary: #111827;
-  --ink-secondary: #374151;
-  --ink-tertiary: #5B6678;
-  --ink-muted: #7B8596;
+  --ink-secondary: #334155;
+  --ink-tertiary: #475569;
+  --ink-muted: #525E70;
 
   /* Structural Hairlines */
   --rule-subtle: rgba(17, 24, 39, 0.08);
@@ -42,10 +42,10 @@
   --vi-soft: #FFFBEB;
   --vi-border: rgba(146, 64, 14, 0.22);
 
-  /* Moss — Mastery & Correct Answers */
-  --ok-moss: #15803D;
+  /* Moss — Mastery & Correct Answers (>= 5.6:1 on paper-inset) */
+  --ok-moss: #146C35;
   --ok-soft: #F0FDF4;
-  --ok-border: rgba(21, 128, 61, 0.22);
+  --ok-border: rgba(20, 108, 53, 0.24);
 
   /* Elevation (single strategy: layered light shadow ring) */
   --shadow-card: 0 0 0 1px rgba(17, 24, 39, 0.06), 0 1px 2px -1px rgba(17, 24, 39, 0.05), 0 3px 8px -2px rgba(17, 24, 39, 0.04);
@@ -78,8 +78,8 @@
 
   --ink-primary: #F1F5F9;
   --ink-secondary: #CBD5E1;
-  --ink-tertiary: #94A3B8;
-  --ink-muted: #64748B;
+  --ink-tertiary: #A7B6CB;
+  --ink-muted: #8FA0B8;
 
   --rule-subtle: rgba(241, 245, 249, 0.08);
   --rule-strong: rgba(241, 245, 249, 0.16);
@@ -188,7 +188,8 @@ ruby {
 }
 ruby rt {
   font-family: var(--font-jp);
-  font-size: 0.54em;
+  font-size: max(11px, 0.58em);
+  line-height: 1.2;
   font-weight: 500;
   color: var(--jp-jade);
   letter-spacing: 0.02em;
