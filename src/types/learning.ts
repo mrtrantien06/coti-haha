@@ -134,3 +134,13 @@ export interface NewFlashcardInput {
   exampleJp?: string;
   source?: string;
 }
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  picture?: string;
+  provider: 'google' | 'local';
+  signedInAt: number;
+  lastCloudSyncAt?: number;
+}

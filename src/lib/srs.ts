@@ -159,11 +159,20 @@ export const STARTER_CARDS: SrsCard[] = [
   },
 ];
 
-export function loadCards(): SrsCard[] {
+function cardsStorageKey(accountId?: string | null): string {
+  return accountId ? `kotobridge.account.${accountId}.cards.v1` : CARDS_KEY;
+}
+
+function progressStorageKey(accountId?: string | null): string {
+  return accountId ? `kotobridge.account.${accountId}.progress.v1` : PROGRESS_KEY;
+}
+
+export function loadCards(accountId?: string | null): SrsCard[] {
+  const key = cardsStorageKey(accountId);
   try {
-    const raw = localStorage.getItem(CARDS_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) {
-      localStorage.setItem(CARDS_KEY, JSON.stringify(STARTER_CARDS));
+      localStorage.setItem(key, JSON.stringify(STARTER_CARDS));
       return STARTER_CARDS;
     }
     const parsed = JSON.parse(raw);
@@ -173,9 +182,9 @@ export function loadCards(): SrsCard[] {
   }
 }
 
-export function saveCards(cards: SrsCard[]): void {
+export function saveCards(cards: SrsCard[], accountId?: string | null): void {
   try {
-    localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+    localStorage.setItem(cardsStorageKey(accountId), JSON.stringify(cards));
   } catch {
     // storage quota ignored safely
   }
@@ -257,12 +266,13 @@ export function getDefaultProgress(): LearnerProgress {
   };
 }
 
-export function loadProgress(): LearnerProgress {
+export function loadProgress(accountId?: string | null): LearnerProgress {
+  const key = progressStorageKey(accountId);
   try {
-    const raw = localStorage.getItem(PROGRESS_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) {
       const initial = getDefaultProgress();
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify(initial));
+      localStorage.setItem(key, JSON.stringify(initial));
       return initial;
     }
     const parsed = JSON.parse(raw) as LearnerProgress;
@@ -279,10 +289,43 @@ export function loadProgress(): LearnerProgress {
   }
 }
 
-export function saveProgress(progress: LearnerProgress): void {
+export function saveProgress(progress: LearnerProgress, accountId?: string | null): void {
   try {
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+    localStorage.setItem(progressStorageKey(accountId), JSON.stringify(progress));
   } catch {
     // ignore storage errors
   }
+}
+
+/**
+ * On first login to an account, merge guest cards & progress so nothing studied as guest is lost.
+ */
+export function loadOrMergeAccountData(accountId: string): {
+  cards: SrsCard[];
+  progress: LearnerProgress;
+  mergedFromGuest: boolean;
+} {
+  const acctCardsKey = cardsStorageKey(accountId);
+  const acctProgKey = progressStorageKey(accountId);
+  const alreadyInitialized = Boolean(
+    localStorage.getItem(acctCardsKey) || localStorage.getItem(acctProgKey)
+  );
+
+  if (alreadyInitialized) {
+    return {
+      cards: loadCards(accountId),
+      progress: loadProgress(accountId),
+      mergedFromGuest: false,
+    };
+  }
+
+  const guestCards = loadCards(null);
+  const guestProgress = loadProgress(null);
+  saveCards(guestCards, accountId);
+  saveProgress(guestProgress, accountId);
+  return {
+    cards: guestCards,
+    progress: guestProgress,
+    mergedFromGuest: true,
+  };
 }

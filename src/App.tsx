@@ -12,11 +12,13 @@ import {
   Sun,
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
+import { GoogleAuthModal, GoogleGIcon } from './components/GoogleAuthModal';
 import {
   SelectionTranslator,
   TARGET_MODE_OPTIONS,
   type SelectionTriggerMode,
 } from './components/SelectionTranslator';
+import { clearAuthUser, loadAuthUser, saveAuthUser } from './lib/googleAuth';
 import type { QuickTargetMode } from './lib/translator';
 
 const TranslatorView = lazy(() =>
@@ -38,12 +40,14 @@ import {
   createSrsCard,
   getDueCards,
   loadCards,
+  loadOrMergeAccountData,
   loadProgress,
   reviewCard,
   saveCards,
   saveProgress,
 } from './lib/srs';
 import type {
+  AuthUser,
   LangCode,
   LearnerProgress,
   NavSection,
@@ -177,8 +181,13 @@ export default function App() {
   const [translatorQuery, setTranslatorQuery] = useState<string>('');
   const [translatorNonce, setTranslatorNonce] = useState<number>(0);
 
-  const [cards, setCards] = useState<SrsCard[]>(() => loadCards());
-  const [progress, setProgress] = useState<LearnerProgress>(() => loadProgress());
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => loadAuthUser());
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+
+  const [cards, setCards] = useState<SrsCard[]>(() => loadCards(loadAuthUser()?.id));
+  const [progress, setProgress] = useState<LearnerProgress>(() =>
+    loadProgress(loadAuthUser()?.id)
+  );
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadInitialTheme());
   const [quickPrefs, setQuickPrefs] = useState<QuickTranslatePrefs>(() =>
     loadQuickTranslatePrefs()
@@ -226,12 +235,64 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    saveCards(cards);
-  }, [cards]);
+    saveCards(cards, authUser?.id);
+  }, [cards, authUser?.id]);
 
   useEffect(() => {
-    saveProgress(progress);
-  }, [progress]);
+    saveProgress(progress, authUser?.id);
+  }, [progress, authUser?.id]);
+
+  const handleSignedIn = useCallback(
+    (signedUser: AuthUser) => {
+      saveAuthUser(signedUser);
+      const loaded = loadOrMergeAccountData(signedUser.id);
+      setAuthUser(signedUser);
+      setCards(loaded.cards);
+      setProgress(loaded.progress);
+      showToast(
+        loaded.mergedFromGuest
+          ? `Xin chào ${signedUser.name}! Đã gộp toàn bộ thẻ & tiến độ hiện tại vào tài khoản.`
+          : `Chào mừng ${signedUser.name} trở lại!`
+      );
+    },
+    [showToast]
+  );
+
+  const handleSignOut = useCallback(() => {
+    clearAuthUser(authUser);
+    setAuthUser(null);
+    setCards(loadCards(null));
+    setProgress(loadProgress(null));
+    showToast('Đã đăng xuất. Dữ liệu tài khoản của bạn vẫn được giữ an toàn.');
+  }, [authUser, showToast]);
+
+  const handleCloudPulled = useCallback(
+    (cloudCards: SrsCard[], cloudProgress: LearnerProgress, syncedAt: number) => {
+      setCards(cloudCards);
+      setProgress(cloudProgress);
+      setAuthUser((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, lastCloudSyncAt: syncedAt };
+        saveAuthUser(updated);
+        return updated;
+      });
+      showToast(`Đã tải ${cloudCards.length} thẻ & tiến độ từ Google Drive.`);
+    },
+    [showToast]
+  );
+
+  const handleCloudPushed = useCallback(
+    (syncedAt: number) => {
+      setAuthUser((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, lastCloudSyncAt: syncedAt };
+        saveAuthUser(updated);
+        return updated;
+      });
+      showToast('Đã sao lưu toàn bộ tiến độ lên Google Drive.');
+    },
+    [showToast]
+  );
 
   // Passive daily study minute counter while tab is visible
   useEffect(() => {
@@ -481,8 +542,52 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Footer Status, Selection Translator Control & Theme Switch */}
-        <div className="space-y-2.5 pt-4 border-t border-[var(--rule-subtle)]">
+        {/* Footer Status, Selection Translator Control, Google Account & Theme Switch */}
+        <div className="space-y-2.5 pt-3 border-t border-[var(--rule-subtle)]">
+          {/* Google Account Button / Profile Chip */}
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="kb-press w-full px-2.5 py-2 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] hover:bg-[var(--paper-hover)] flex items-center gap-2.5 text-left cursor-pointer"
+          >
+            {authUser ? (
+              <>
+                {authUser.picture ? (
+                  <img
+                    src={authUser.picture}
+                    alt={authUser.name}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-full object-cover border border-[var(--rule-subtle)] shrink-0"
+                  />
+                ) : (
+                  <span className="w-7 h-7 rounded-full bg-[var(--indigo-soft)] text-[var(--indigo-seal)] border border-[var(--indigo-border)] text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {authUser.name.slice(0, 2).toUpperCase()}
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-[var(--ink-primary)] truncate leading-tight">
+                    {authUser.name}
+                  </div>
+                  <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
+                    {authUser.provider === 'google' ? authUser.email : 'Hồ sơ cục bộ'}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <GoogleGIcon className="w-4 h-4 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-[var(--ink-primary)] leading-tight">
+                    Đăng nhập Google
+                  </div>
+                  <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
+                    Lưu tiến độ & đồng bộ Drive
+                  </div>
+                </div>
+              </>
+            )}
+          </button>
+
           {/* Highlight-to-Translate Quick Config */}
           <div className="space-y-1.5 pb-2 border-b border-[var(--rule-subtle)]">
             <div className="flex items-center justify-between gap-2">
@@ -621,6 +726,26 @@ export default function App() {
           </span>
           <button
             type="button"
+            onClick={() => setAuthModalOpen(true)}
+            aria-label={authUser ? `Tài khoản ${authUser.name}` : 'Đăng nhập tài khoản Google'}
+            className="kb-press h-9 px-2.5 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] hover:bg-[var(--paper-hover)] inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-primary)] cursor-pointer"
+          >
+            {authUser?.picture ? (
+              <img
+                src={authUser.picture}
+                alt={authUser.name}
+                referrerPolicy="no-referrer"
+                className="w-5 h-5 rounded-full object-cover"
+              />
+            ) : (
+              <GoogleGIcon className="w-3.5 h-3.5" />
+            )}
+            <span className="max-w-[72px] truncate">
+              {authUser ? authUser.name : 'Google'}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
             aria-label={theme === 'light' ? 'Bật chế độ tối' : 'Bật chế độ sáng'}
             className="kb-press w-9 h-9 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] flex items-center justify-center text-[var(--ink-secondary)] cursor-pointer"
@@ -746,6 +871,20 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Google Account & Drive Sync Modal */}
+      <GoogleAuthModal
+        open={authModalOpen}
+        theme={theme}
+        user={authUser}
+        cards={cards}
+        progress={progress}
+        onClose={() => setAuthModalOpen(false)}
+        onSignedIn={handleSignedIn}
+        onSignOut={handleSignOut}
+        onCloudPulled={handleCloudPulled}
+        onCloudPushed={handleCloudPushed}
+      />
 
       {/* Global Floating Highlight-to-Translate Popover */}
       <SelectionTranslator
