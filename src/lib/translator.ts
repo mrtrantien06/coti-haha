@@ -936,3 +936,263 @@ export async function translateWithNuance(
   saveTranslationHistoryItem(result);
   return result;
 }
+
+export type QuickTargetMode = 'vi' | 'en' | 'ja' | 'vi+alt' | 'en+ja';
+
+export interface QuickSelectionTranslation {
+  sourceLang: LangCode;
+  sourceText: string;
+  sourceReading?: string;
+  effectiveTarget: QuickTargetMode;
+  primaryLang: LangCode;
+  primaryText: string;
+  primaryReading?: string;
+  secondaryLang?: LangCode;
+  secondaryText?: string;
+  secondaryReading?: string;
+  literalVi?: string;
+  dictionary: TranslationDictionaryGroup[];
+  traps: TranslationTrap[];
+  contextHint?: string;
+  provider: 'hybrid' | 'offline-curated' | 'online-proxy';
+}
+
+const quickCache = new Map<string, QuickSelectionTranslation>();
+
+function resolveEffectiveTarget(sourceLang: LangCode, requested: QuickTargetMode): QuickTargetMode {
+  if (requested === sourceLang) {
+    return sourceLang === 'vi' ? 'en+ja' : 'vi';
+  }
+  return requested;
+}
+
+/**
+ * Fast, context-aware translation for the floating text-selection popover.
+ * Supports explicit Source (auto/en/ja/vi) & Target (vi/en/ja/vi+alt/en+ja) switching,
+ * enriches with curated nuance traps (checking both selection and enclosing sentence),
+ * and caches repeated lookups for instant 0ms language switching.
+ */
+export async function quickTranslateSelection(
+  rawText: string,
+  sourceLang: LangCode | 'auto' = 'auto',
+  targetMode: QuickTargetMode = 'vi',
+  contextSentence?: string
+): Promise<QuickSelectionTranslation> {
+  const trimmed = rawText.trim().replace(/\s+/g, ' ');
+  const resolvedSource: LangCode = sourceLang === 'auto' ? detectLanguage(trimmed) : sourceLang;
+  const effectiveTarget = resolveEffectiveTarget(resolvedSource, targetMode);
+  const contextClean = contextSentence?.trim() || '';
+
+  const cacheKey = `${resolvedSource}|${effectiveTarget}|${trimmed.toLowerCase()}|${contextClean.slice(0, 80).toLowerCase()}`;
+  const cached = quickCache.get(cacheKey);
+  if (cached) return cached;
+
+  // Curated exact & pattern nuance lookups (check selection AND surrounding sentence for hidden idioms)
+  const curated = findCuratedSentence(trimmed);
+  const enMatches = resolvedSource === 'en' ? matchEnglishNuances(trimmed) : [];
+  const jpMatches = resolvedSource === 'ja' ? matchJapaneseNuances(trimmed) : [];
+
+  const contextEnMatches =
+    resolvedSource === 'en' && contextClean && contextClean.length > trimmed.length
+      ? matchEnglishNuances(contextClean).filter(
+          (entry) =>
+            !enMatches.some((m) => m.id === entry.id) &&
+            trimmed
+              .toLowerCase()
+              .split(/\s+/)
+              .some((w) => w.length >= 3 && entry.key.toLowerCase().includes(w))
+        )
+      : [];
+
+  const contextJpMatches =
+    resolvedSource === 'ja' && contextClean && contextClean.length > trimmed.length
+      ? matchJapaneseNuances(contextClean).filter(
+          (entry) => !jpMatches.some((m) => m.id === entry.id) && entry.key.includes(trimmed)
+        )
+      : [];
+
+  const allEnMatches = [...contextEnMatches, ...enMatches];
+  const allJpMatches = [...contextJpMatches, ...jpMatches];
+
+  const traps: TranslationTrap[] = [];
+  if (curated?.traps?.length) traps.push(...curated.traps);
+  for (const e of allEnMatches) {
+    traps.push({
+      title: e.title,
+      wrongIdea: e.wrongIdea,
+      rightMeaning: e.rightMeaning || e.naturalVi,
+      explanation: e.explanation,
+    });
+  }
+  for (const j of allJpMatches) {
+    traps.push({
+      title: j.title,
+      wrongIdea: j.wrongIdea,
+      rightMeaning: j.rightMeaning || j.naturalVi,
+      explanation: j.explanation,
+    });
+  }
+  const dedupedTraps = dedupeTraps(traps).slice(0, 2);
+
+  // Determine exact proxy calls needed for the chosen target mode
+  let primaryTargetLang: LangCode = 'vi';
+  let secondaryTargetLang: LangCode | null = null;
+
+  if (effectiveTarget === 'vi') {
+    primaryTargetLang = 'vi';
+  } else if (effectiveTarget === 'en') {
+    primaryTargetLang = 'en';
+  } else if (effectiveTarget === 'ja') {
+    primaryTargetLang = 'ja';
+  } else if (effectiveTarget === 'en+ja') {
+    primaryTargetLang = 'en';
+    secondaryTargetLang = 'ja';
+  } else if (effectiveTarget === 'vi+alt') {
+    primaryTargetLang = 'vi';
+    secondaryTargetLang = resolvedSource === 'ja' ? 'en' : 'ja';
+  }
+
+  const [primaryRes, secondaryRes] = await Promise.all([
+    primaryTargetLang === resolvedSource
+      ? Promise.resolve(null)
+      : callTranslateProxy(trimmed, resolvedSource, primaryTargetLang),
+    secondaryTargetLang && secondaryTargetLang !== resolvedSource
+      ? callTranslateProxy(trimmed, resolvedSource, secondaryTargetLang)
+      : Promise.resolve(null),
+  ]);
+
+  const onlineOk = Boolean(primaryRes?.translated || secondaryRes?.translated);
+
+  // Build primary output text
+  let primaryText = primaryRes?.translated || '';
+  let primaryReading = primaryTargetLang === 'ja' ? primaryRes?.targetReading || undefined : undefined;
+  let sourceReading =
+    curated?.sourceReading ||
+    primaryRes?.sourceReading ||
+    secondaryRes?.sourceReading ||
+    (allEnMatches[0]?.ipa ?? allJpMatches[0]?.reading) ||
+    undefined;
+
+  // Curated Vietnamese override when exact curated sentence or exact lexicon entry matches
+  const exactEnEntry =
+    resolvedSource === 'en'
+      ? enMatches.find((e) => normalizeLookupKey(e.key) === normalizeLookupKey(trimmed))
+      : undefined;
+  const exactJpEntry =
+    resolvedSource === 'ja'
+      ? jpMatches.find((j) => normalizeLookupKey(j.key) === normalizeLookupKey(trimmed))
+      : undefined;
+
+  if (primaryTargetLang === 'vi') {
+    if (curated) {
+      primaryText = curated.viNatural;
+    } else if (exactEnEntry) {
+      primaryText = exactEnEntry.naturalVi;
+    } else if (exactJpEntry) {
+      primaryText = exactJpEntry.naturalVi;
+    } else if (!primaryText) {
+      // Offline single-word fallback
+      const lowerKey = normalizeLookupKey(trimmed);
+      const jpChunk =
+        resolvedSource === 'ja'
+          ? OFFLINE_JP_CHUNKS.find((c) => c.surface === trimmed)
+          : undefined;
+      if (resolvedSource === 'en' && OFFLINE_EN_WORDS[lowerKey]) {
+        primaryText = OFFLINE_EN_WORDS[lowerKey].glossVi;
+      } else if (jpChunk) {
+        primaryText = jpChunk.glossVi;
+        sourceReading = sourceReading || jpChunk.reading;
+      } else if (enMatches[0]) {
+        primaryText = enMatches[0].naturalVi;
+      } else if (jpMatches[0]) {
+        primaryText = jpMatches[0].naturalVi;
+      }
+    }
+  } else if (primaryTargetLang === 'ja') {
+    if (curated && resolvedSource === 'en') {
+      primaryText = curated.altText;
+      primaryReading = primaryReading || curated.altReading;
+    } else if (exactEnEntry && !primaryText) {
+      primaryText = exactEnEntry.jpEquivalent;
+      primaryReading = exactEnEntry.jpReading;
+    }
+  } else if (primaryTargetLang === 'en') {
+    if (curated && resolvedSource === 'ja') {
+      primaryText = curated.altText;
+    } else if (exactJpEntry && !primaryText) {
+      primaryText = exactJpEntry.enEquivalent;
+    }
+  }
+
+  let secondaryText = secondaryRes?.translated || undefined;
+  let secondaryReading =
+    secondaryTargetLang === 'ja' ? secondaryRes?.targetReading || undefined : undefined;
+
+  if (secondaryTargetLang === 'ja' && !secondaryText) {
+    if (curated && resolvedSource === 'en') {
+      secondaryText = curated.altText;
+      secondaryReading = curated.altReading;
+    } else if (curated?.secondAltText && resolvedSource === 'vi') {
+      secondaryText = curated.secondAltText;
+      secondaryReading = curated.secondAltReading;
+    } else if (exactEnEntry) {
+      secondaryText = exactEnEntry.jpEquivalent;
+      secondaryReading = exactEnEntry.jpReading;
+    }
+  } else if (secondaryTargetLang === 'en' && !secondaryText) {
+    if (curated && resolvedSource === 'ja') {
+      secondaryText = curated.altText;
+    } else if (exactJpEntry) {
+      secondaryText = exactJpEntry.enEquivalent;
+    }
+  }
+
+  const dictionary = buildSensesDictionary(
+    allEnMatches,
+    allJpMatches,
+    primaryRes?.dictionary ?? secondaryRes?.dictionary ?? []
+  ).slice(0, 4);
+
+  const literalVi =
+    primaryTargetLang === 'vi'
+      ? curated?.viLiteral || exactEnEntry?.literalVi || exactJpEntry?.literalVi
+      : undefined;
+
+  const contextHint =
+    contextEnMatches[0]
+      ? `Trong câu này có cụm "${contextEnMatches[0].key}" → hiểu là: ${contextEnMatches[0].naturalVi}`
+      : contextJpMatches[0]
+        ? `Trong câu có biểu đạt "${contextJpMatches[0].key}" → hiểu là: ${contextJpMatches[0].naturalVi}`
+        : undefined;
+
+  if (!primaryText) {
+    primaryText =
+      'Không kết nối được máy chủ dịch — hãy bấm "Phân tích sâu" hoặc kiểm tra mạng để dịch cụm này.';
+  }
+
+  const hasCurated = Boolean(curated || allEnMatches.length > 0 || allJpMatches.length > 0);
+  const result: QuickSelectionTranslation = {
+    sourceLang: resolvedSource,
+    sourceText: trimmed,
+    sourceReading,
+    effectiveTarget,
+    primaryLang: primaryTargetLang,
+    primaryText,
+    primaryReading,
+    secondaryLang: secondaryTargetLang ?? undefined,
+    secondaryText,
+    secondaryReading,
+    literalVi,
+    dictionary,
+    traps: dedupedTraps,
+    contextHint,
+    provider: !onlineOk ? 'offline-curated' : hasCurated ? 'hybrid' : 'online-proxy',
+  };
+
+  if (quickCache.size > 80) {
+    const firstKey = quickCache.keys().next().value;
+    if (firstKey) quickCache.delete(firstKey);
+  }
+  quickCache.set(cacheKey, result);
+  return result;
+}

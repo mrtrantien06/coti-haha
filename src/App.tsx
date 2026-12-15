@@ -12,6 +12,12 @@ import {
   Sun,
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
+import {
+  SelectionTranslator,
+  TARGET_MODE_OPTIONS,
+  type SelectionTriggerMode,
+} from './components/SelectionTranslator';
+import type { QuickTargetMode } from './lib/translator';
 
 const TranslatorView = lazy(() =>
   import('./components/TranslatorView').then((m) => ({ default: m.TranslatorView }))
@@ -38,6 +44,7 @@ import {
   saveProgress,
 } from './lib/srs';
 import type {
+  LangCode,
   LearnerProgress,
   NavSection,
   NewFlashcardInput,
@@ -45,6 +52,52 @@ import type {
 } from './types/learning';
 
 const THEME_KEY = 'kotobridge.theme.v1';
+const QUICK_TRANSLATE_KEY = 'kotobridge.quicktranslate.v1';
+
+interface QuickTranslatePrefs {
+  enabled: boolean;
+  sourceLang: LangCode | 'auto';
+  targetMode: QuickTargetMode;
+  triggerMode: SelectionTriggerMode;
+}
+
+function loadQuickTranslatePrefs(): QuickTranslatePrefs {
+  const fallback: QuickTranslatePrefs = {
+    enabled: true,
+    sourceLang: 'auto',
+    targetMode: 'vi',
+    triggerMode: 'instant',
+  };
+  try {
+    const raw = localStorage.getItem(QUICK_TRANSLATE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<QuickTranslatePrefs>;
+    return {
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+      sourceLang:
+        parsed.sourceLang === 'auto' ||
+        parsed.sourceLang === 'en' ||
+        parsed.sourceLang === 'ja' ||
+        parsed.sourceLang === 'vi'
+          ? parsed.sourceLang
+          : 'auto',
+      targetMode:
+        parsed.targetMode === 'vi' ||
+        parsed.targetMode === 'en' ||
+        parsed.targetMode === 'ja' ||
+        parsed.targetMode === 'vi+alt' ||
+        parsed.targetMode === 'en+ja'
+          ? parsed.targetMode
+          : 'vi',
+      triggerMode:
+        parsed.triggerMode === 'instant' || parsed.triggerMode === 'button'
+          ? parsed.triggerMode
+          : 'instant',
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 interface NavItem {
   id: NavSection;
@@ -127,6 +180,17 @@ export default function App() {
   const [cards, setCards] = useState<SrsCard[]>(() => loadCards());
   const [progress, setProgress] = useState<LearnerProgress>(() => loadProgress());
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadInitialTheme());
+  const [quickPrefs, setQuickPrefs] = useState<QuickTranslatePrefs>(() =>
+    loadQuickTranslatePrefs()
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(QUICK_TRANSLATE_KEY, JSON.stringify(quickPrefs));
+    } catch {
+      // ignore storage errors
+    }
+  }, [quickPrefs]);
 
   const [toast, setToast] = useState<{ message: string; visible: boolean }>({
     message: '',
@@ -417,8 +481,60 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Footer Status & Theme Switch */}
-        <div className="space-y-3 pt-4 border-t border-[var(--rule-subtle)]">
+        {/* Footer Status, Selection Translator Control & Theme Switch */}
+        <div className="space-y-2.5 pt-4 border-t border-[var(--rule-subtle)]">
+          {/* Highlight-to-Translate Quick Config */}
+          <div className="space-y-1.5 pb-2 border-b border-[var(--rule-subtle)]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
+                <Languages className="w-3.5 h-3.5 text-[var(--indigo-seal)]" strokeWidth={1.9} />
+                <span>Dịch bôi đen</span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={quickPrefs.enabled}
+                onClick={() =>
+                  setQuickPrefs((p) => {
+                    const next = !p.enabled;
+                    showToast(
+                      next
+                        ? 'Đã bật dịch nhanh khi bôi đen văn bản.'
+                        : 'Đã tắt dịch bôi đen.'
+                    );
+                    return { ...p, enabled: next };
+                  })
+                }
+                className={`kb-press h-7 px-2.5 rounded-[var(--radius-pill)] text-[11px] font-semibold border cursor-pointer ${
+                  quickPrefs.enabled
+                    ? 'bg-[var(--ok-soft)] text-[var(--ok-moss)] border-[var(--ok-border)]'
+                    : 'bg-[var(--paper-inset)] text-[var(--ink-tertiary)] border-[var(--rule-strong)]'
+                }`}
+              >
+                {quickPrefs.enabled ? 'Đang bật' : 'Đã tắt'}
+              </button>
+            </div>
+            {quickPrefs.enabled && (
+              <select
+                aria-label="Ngôn ngữ đích khi bôi đen dịch nhanh"
+                value={quickPrefs.targetMode}
+                onChange={(e) =>
+                  setQuickPrefs((p) => ({
+                    ...p,
+                    targetMode: e.target.value as QuickTargetMode,
+                  }))
+                }
+                className="w-full h-8 px-2.5 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] text-xs font-medium text-[var(--ink-primary)] cursor-pointer"
+              >
+                {TARGET_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.shortLabel}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
           <div className="px-2.5 py-2 rounded-[var(--radius-control)] bg-[var(--paper-inset)] flex items-center justify-between text-xs">
             <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] font-medium">
               <Flame className="w-3.5 h-3.5 text-[var(--vi-anchor)]" strokeWidth={1.9} />
@@ -475,7 +591,30 @@ export default function App() {
           </div>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              setQuickPrefs((p) => {
+                const next = !p.enabled;
+                showToast(
+                  next
+                    ? 'Đã bật dịch nhanh khi bôi đen văn bản.'
+                    : 'Đã tắt dịch bôi đen.'
+                );
+                return { ...p, enabled: next };
+              })
+            }
+            aria-label="Bật hoặc tắt dịch bôi đen"
+            className={`kb-press h-9 px-2.5 rounded-[var(--radius-control)] border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+              quickPrefs.enabled
+                ? 'bg-[var(--indigo-soft)] text-[var(--indigo-seal)] border-[var(--indigo-border)]'
+                : 'bg-[var(--paper-surface)] text-[var(--ink-tertiary)] border-[var(--rule-strong)]'
+            }`}
+          >
+            <Languages className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <span>{quickPrefs.enabled ? 'Dịch: Bật' : 'Dịch: Tắt'}</span>
+          </button>
           <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--paper-inset)] text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
             <Flame className="w-3 h-3 text-[var(--vi-anchor)]" strokeWidth={1.9} />
             {progress.streakDays}d
@@ -607,6 +746,26 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Global Floating Highlight-to-Translate Popover */}
+      <SelectionTranslator
+        enabled={quickPrefs.enabled}
+        sourceLang={quickPrefs.sourceLang}
+        targetMode={quickPrefs.targetMode}
+        triggerMode={quickPrefs.triggerMode}
+        onChangeSourceLang={(sourceLang) =>
+          setQuickPrefs((p) => ({ ...p, sourceLang }))
+        }
+        onChangeTargetMode={(targetMode) =>
+          setQuickPrefs((p) => ({ ...p, targetMode }))
+        }
+        onChangeTriggerMode={(triggerMode) =>
+          setQuickPrefs((p) => ({ ...p, triggerMode }))
+        }
+        onSaveFlashcard={handleSaveFlashcard}
+        savedFronts={savedFronts}
+        onOpenFullTranslator={handleOpenTranslator}
+      />
 
       {/* Subtle Interruptible Status Toast (CSS transition on transform & opacity only) */}
       <div
