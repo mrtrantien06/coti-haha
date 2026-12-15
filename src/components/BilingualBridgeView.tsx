@@ -958,7 +958,7 @@ export function BilingualBridgeView({
                         Trình duyệt này chưa hỗ trợ chấm điểm micro tự động
                       </p>
                       <p>
-                        Bạn vẫn có thể tự luyện Shadowing cực hiệu quả: bấm nghe chậm <strong>0.65x</strong> rồi đọc đuổi theo 2 lần, sau đó nghe tốc độ chuẩn và đọc khớp nhịp. Để bật chấm điểm micro, hãy mở KotoBridge bằng Chrome hoặc Edge.
+                        Bạn vẫn có thể tự luyện Shadowing cực hiệu quả: bấm nghe chậm <strong>0.65x</strong> rồi đọc đuổi theo 2 lần, sau đó nghe tốc độ chuẩn và đọc khớp nhịp. Để bật chấm điểm micro, hãy mở Coti Haha bằng Chrome hoặc Edge.
                       </p>
                     </div>
                   </div>

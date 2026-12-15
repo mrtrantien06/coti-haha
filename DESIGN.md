@@ -1,7 +1,7 @@
-# KotoBridge Design System & Craft Contract
+# Coti Haha Design System & Craft Contract
 
 ## Product Identity
-- **Name**: KotoBridge — Học song ngữ Anh · Nhật từ gốc với Tiếng Việt sát nghĩa.
+- **Name**: Coti Haha — Học song ngữ Anh · Nhật từ gốc với Tiếng Việt sát nghĩa.
 - **Learner**: Vietnamese adult rebuilding English from fundamentals (pronunciation, grammar skeleton, reading misinterpretation traps, listening/speaking/writing) and starting Japanese from absolute zero (Hiragana/Katakana, particles, SOV word order).
 - **Aesthetic World**: Daylight Japanese stationery studio × Oxford grammar desk. Calm, airy, legible, zero SaaS slop.
 

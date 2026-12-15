@@ -254,7 +254,7 @@ export function FlashcardsView({
       const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 10);
       a.href = url;
-      a.download = `kotobridge-flashcards-${stamp}.json`;
+      a.download = `coti-haha-flashcards-${stamp}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -284,7 +284,7 @@ export function FlashcardsView({
         if (!Array.isArray(parsed)) {
           setStatusBanner({
             tone: 'error',
-            text: 'Tệp JSON không đúng định dạng danh sách thẻ của KotoBridge.',
+            text: 'Tệp JSON không đúng định dạng danh sách thẻ của Coti Haha.',
           });
           return;
         }
@@ -347,7 +347,7 @@ export function FlashcardsView({
       } catch {
         setStatusBanner({
           tone: 'error',
-          text: 'Tệp JSON bị lỗi cú pháp — hãy chọn đúng tệp đã xuất từ KotoBridge.',
+          text: 'Tệp JSON bị lỗi cú pháp — hãy chọn đúng tệp đã xuất từ Coti Haha.',
         });
       }
     };

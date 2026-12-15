@@ -422,7 +422,7 @@ export default function App() {
             </svg>
             <div className="min-w-0">
               <div className="text-[15px] font-semibold leading-tight tracking-tight text-[var(--ink-primary)]">
-                KotoBridge
+                Coti Haha
               </div>
               <div className="text-[11px] text-[var(--ink-tertiary)] truncate mt-0.5">
                 Anh · Nhật · Việt từ gốc
@@ -583,7 +583,7 @@ export default function App() {
           </svg>
           <div className="text-left">
             <div className="text-sm font-semibold leading-none text-[var(--ink-primary)]">
-              KotoBridge
+              Coti Haha
             </div>
             <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
               {activeNav.label}

@@ -840,7 +840,7 @@ export async function translateWithNuance(
         altReading = enMatches[0].jpReading;
       }
       grammarNotes.push(
-        'Máy chủ dịch trực tuyến tạm thời không phản hồi — KotoBridge đang chạy bộ phân tích ngữ pháp & bẫy đọc hiểu ngoại tuyến.'
+        'Máy chủ dịch trực tuyến tạm thời không phản hồi — Coti Haha đang chạy bộ phân tích ngữ pháp & bẫy đọc hiểu ngoại tuyến.'
       );
     }
   } else if (resolvedLang === 'ja') {
@@ -889,7 +889,7 @@ export async function translateWithNuance(
           : 'Đang ở chế độ ngoại tuyến — hãy kiểm tra kết nối mạng và thử dịch lại để xem bản dịch tiếng Việt hoàn chỉnh.';
       }
       grammarNotes.push(
-        'Không kết nối được máy chủ dịch trực tuyến — KotoBridge đang tách trợ từ và phân tích cấu trúc câu tiếng Nhật ngoại tuyến.'
+        'Không kết nối được máy chủ dịch trực tuyến — Coti Haha đang tách trợ từ và phân tích cấu trúc câu tiếng Nhật ngoại tuyến.'
       );
     }
   } else {

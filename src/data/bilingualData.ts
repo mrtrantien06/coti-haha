@@ -1649,7 +1649,7 @@ export const BILINGUAL_SENTENCES: BilingualSentence[] = [
         viGloss: 'từ này',
         role: 'subject',
         linkIndex: 3,
-        note: '"言葉" (kotoba) = từ ngữ / lời nói (cũng là nguồn gốc tên gọi KotoBridge!).',
+        note: '"言葉" (kotoba) = từ ngữ / lời nói — dùng cực kỳ phổ biến khi hỏi nghĩa từ mới.',
       },
       {
         text: 'は',

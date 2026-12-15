@@ -601,7 +601,7 @@ export function TranslatorView({
                     Sẵn sàng giải nghĩa câu bạn đang gặp khó
                   </h2>
                   <p className="text-sm text-[var(--ink-secondary)] leading-relaxed">
-                    Thay vì chỉ trả về một dòng dịch máy khô cứng, KotoBridge luôn đối chiếu nghĩa Tiếng Việt sát ngữ cảnh, cảnh báo cụm từ dễ dịch đen sai nghĩa, hiển thị câu tương đương ở ngôn ngữ còn lại và tách từng cụm từ để bạn nhớ lâu.
+                    Thay vì chỉ trả về một dòng dịch máy khô cứng, Coti Haha luôn đối chiếu nghĩa Tiếng Việt sát ngữ cảnh, cảnh báo cụm từ dễ dịch đen sai nghĩa, hiển thị câu tương đương ở ngôn ngữ còn lại và tách từng cụm từ để bạn nhớ lâu.
                   </p>
                 </div>
               </div>
