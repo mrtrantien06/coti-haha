@@ -4,7 +4,8 @@ export type NavSection =
   | 'english'
   | 'japanese'
   | 'bridge'
-  | 'flashcards';
+  | 'flashcards'
+  | 'desktop';
 
 export type LangCode = 'en' | 'ja' | 'vi';
 

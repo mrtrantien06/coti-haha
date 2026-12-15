@@ -6,6 +6,7 @@ import {
   Compass,
   Flame,
   Languages,
+  Laptop,
   Layers,
   Moon,
   Sparkles,
@@ -101,6 +102,9 @@ const BilingualBridgeView = lazy(() =>
 );
 const FlashcardsView = lazy(() =>
   import('./components/FlashcardsView').then((m) => ({ default: m.FlashcardsView }))
+);
+const DesktopAppView = lazy(() =>
+  import('./components/DesktopAppView').then((m) => ({ default: m.DesktopAppView }))
 );
 import {
   createSrsCard,
@@ -520,6 +524,12 @@ export default function App() {
       ) {
         return;
       }
+      if (e.key === '7') {
+        e.preventDefault();
+        setSection('desktop');
+        window.scrollTo({ top: 0 });
+        return;
+      }
       const match = NAV_ITEMS.find((item) => item.shortcut === e.key);
       if (match) {
         e.preventDefault();
@@ -649,7 +659,10 @@ export default function App() {
     [showToast]
   );
 
-  const activeNav = NAV_ITEMS.find((item) => item.id === section) ?? NAV_ITEMS[0];
+  const activeNavLabel =
+    section === 'desktop'
+      ? 'Tải App Windows'
+      : (NAV_ITEMS.find((item) => item.id === section)?.label ?? NAV_ITEMS[0].label);
 
   return (
     <div className="min-h-dvh flex flex-col lg:flex-row bg-[var(--paper-canvas)] text-[var(--ink-primary)]">
@@ -739,6 +752,39 @@ export default function App() {
                 </button>
               );
             })}
+
+            <div className="pt-2 mt-2 border-t border-[var(--rule-subtle)]">
+              <button
+                type="button"
+                onClick={() => handleNavigate('desktop')}
+                aria-current={section === 'desktop' ? 'page' : undefined}
+                className={`kb-press w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left cursor-pointer ${
+                  section === 'desktop'
+                    ? 'bg-[var(--paper-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-card)]'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Laptop
+                  className={`w-[18px] h-[18px] shrink-0 ${
+                    section === 'desktop'
+                      ? 'text-[var(--indigo-seal)]'
+                      : 'text-[var(--ink-tertiary)]'
+                  }`}
+                  strokeWidth={1.85}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] font-medium leading-snug truncate">
+                    App Windows (OCR)
+                  </div>
+                  <div className="text-[11px] text-[var(--ink-muted)] truncate">
+                    LingoLens · Dịch màn hình
+                  </div>
+                </div>
+                <span className="hidden xl:inline-block text-[11px] font-ipa text-[var(--ink-muted)]">
+                  Alt+7
+                </span>
+              </button>
+            </div>
           </nav>
         </div>
 
@@ -897,7 +943,7 @@ export default function App() {
               Coti Haha
             </div>
             <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
-              {activeNav.label}
+              {activeNavLabel}
             </div>
           </div>
         </button>
@@ -1036,6 +1082,8 @@ export default function App() {
                 onImportCards={handleImportCards}
               />
             )}
+
+            {section === 'desktop' && <DesktopAppView />}
           </Suspense>
         </div>
       </main>
