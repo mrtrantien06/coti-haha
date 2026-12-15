@@ -1,0 +1,287 @@
+@import "tailwindcss";
+
+:root {
+  /* Daylight Stationery Study World */
+  --paper-canvas: #F6F7F9;
+  --paper-surface: #FFFFFF;
+  --paper-elevated: #FFFFFF;
+  --paper-inset: #ECEFF4;
+  --paper-hover: #F0F3F8;
+
+  /* Sumi-Navy Ink Hierarchy (4 tiers) */
+  --ink-primary: #111827;
+  --ink-secondary: #374151;
+  --ink-tertiary: #5B6678;
+  --ink-muted: #7B8596;
+
+  /* Structural Hairlines */
+  --rule-subtle: rgba(17, 24, 39, 0.08);
+  --rule-strong: rgba(17, 24, 39, 0.16);
+  --rule-focus: rgba(30, 58, 138, 0.42);
+
+  /* Domain Semantic Accents */
+  /* Aizome Indigo — Brand & English Structural Anchor */
+  --indigo-seal: #1E3A8A;
+  --indigo-seal-hover: #172E6E;
+  --indigo-soft: #EEF2FF;
+  --indigo-border: rgba(30, 58, 138, 0.2);
+
+  /* Pine Jade — Japanese Kana / SOV Anchor */
+  --jp-jade: #0F766E;
+  --jp-jade-hover: #0D615B;
+  --jp-soft: #ECFDF9;
+  --jp-border: rgba(15, 118, 110, 0.22);
+
+  /* Persimmon Stamp — Misreading Trap & Correction */
+  --trap-vermilion: #B91C1C;
+  --trap-soft: #FEF2F2;
+  --trap-border: rgba(185, 28, 28, 0.2);
+
+  /* Bronze Amber — Contextual Vietnamese Anchor */
+  --vi-anchor: #92400E;
+  --vi-soft: #FFFBEB;
+  --vi-border: rgba(146, 64, 14, 0.22);
+
+  /* Moss — Mastery & Correct Answers */
+  --ok-moss: #15803D;
+  --ok-soft: #F0FDF4;
+  --ok-border: rgba(21, 128, 61, 0.22);
+
+  /* Elevation (single strategy: layered light shadow ring) */
+  --shadow-card: 0 0 0 1px rgba(17, 24, 39, 0.06), 0 1px 2px -1px rgba(17, 24, 39, 0.05), 0 3px 8px -2px rgba(17, 24, 39, 0.04);
+  --shadow-popover: 0 0 0 1px rgba(17, 24, 39, 0.08), 0 8px 24px -4px rgba(17, 24, 39, 0.1);
+
+  /* Typography */
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Newsreader', Georgia, serif;
+  --font-jp: 'Noto Sans JP', 'Be Vietnam Pro', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Radii Scale */
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --radius-sheet: 18px;
+  --radius-pill: 9999px;
+
+  /* Motion Curves (Emil Kowalski Craft Bar) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+[data-theme="dark"] {
+  --paper-canvas: #0E131B;
+  --paper-surface: #151C27;
+  --paper-elevated: #1C2534;
+  --paper-inset: #0B0F16;
+  --paper-hover: #1E2838;
+
+  --ink-primary: #F1F5F9;
+  --ink-secondary: #CBD5E1;
+  --ink-tertiary: #94A3B8;
+  --ink-muted: #64748B;
+
+  --rule-subtle: rgba(241, 245, 249, 0.08);
+  --rule-strong: rgba(241, 245, 249, 0.16);
+  --rule-focus: rgba(147, 197, 253, 0.45);
+
+  --indigo-seal: #60A5FA;
+  --indigo-seal-hover: #93C5FD;
+  --indigo-soft: rgba(59, 130, 246, 0.14);
+  --indigo-border: rgba(96, 165, 250, 0.28);
+
+  --jp-jade: #2DD4BF;
+  --jp-jade-hover: #5EEAD4;
+  --jp-soft: rgba(45, 212, 191, 0.12);
+  --jp-border: rgba(45, 212, 191, 0.28);
+
+  --trap-vermilion: #F87171;
+  --trap-soft: rgba(248, 113, 113, 0.13);
+  --trap-border: rgba(248, 113, 113, 0.28);
+
+  --vi-anchor: #FBBF24;
+  --vi-soft: rgba(251, 191, 36, 0.12);
+  --vi-border: rgba(251, 191, 36, 0.26);
+
+  --ok-moss: #4ADE80;
+  --ok-soft: rgba(74, 222, 128, 0.12);
+  --ok-border: rgba(74, 222, 128, 0.26);
+
+  --shadow-card: 0 0 0 1px rgba(241, 245, 249, 0.08);
+  --shadow-popover: 0 0 0 1px rgba(241, 245, 249, 0.12), 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--font-sans);
+  background-color: var(--paper-canvas);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--paper-canvas);
+  color: var(--ink-primary);
+  line-height: 1.55;
+  caret-color: var(--indigo-seal);
+}
+
+::selection {
+  background-color: var(--indigo-soft);
+  color: var(--indigo-seal);
+}
+
+h1, h2, h3, h4 {
+  text-wrap: balance;
+  letter-spacing: -0.02em;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+:focus-visible {
+  outline: 2px solid var(--rule-focus);
+  outline-offset: 2px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--rule-strong);
+  border-radius: 9999px;
+}
+
+/* Typography Utilities */
+.font-editorial {
+  font-family: var(--font-serif);
+}
+.font-jp {
+  font-family: var(--font-jp);
+}
+.font-ipa {
+  font-family: var(--font-mono);
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Japanese Ruby / Furigana */
+ruby {
+  ruby-align: center;
+  ruby-position: over;
+}
+ruby rt {
+  font-family: var(--font-jp);
+  font-size: 0.54em;
+  font-weight: 500;
+  color: var(--jp-jade);
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+/* Cards & Controls */
+.kb-card {
+  background-color: var(--paper-surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+.kb-inset {
+  background-color: var(--paper-inset);
+  border: 1px solid var(--rule-subtle);
+  border-radius: var(--radius-control);
+}
+
+/* Tactile press feedback — GPU composited only, never transition: all */
+.kb-press {
+  transition: transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.kb-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kb-lift {
+    transition: transform 180ms var(--ease-out), box-shadow 180ms ease;
+  }
+  .kb-lift:hover {
+    transform: translateY(-1px);
+  }
+}
+
+/* Panel entrance — never from scale(0) */
+.kb-enter {
+  animation: kbEnter 220ms var(--ease-out) both;
+}
+
+@keyframes kbEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Syntax role subtle pills (full subtle border, never one-sided bar) */
+.role-subject {
+  background: var(--indigo-soft);
+  border: 1px solid var(--indigo-border);
+  color: var(--indigo-seal);
+}
+.role-verb {
+  background: var(--trap-soft);
+  border: 1px solid var(--trap-border);
+  color: var(--trap-vermilion);
+}
+.role-object {
+  background: var(--jp-soft);
+  border: 1px solid var(--jp-border);
+  color: var(--jp-jade);
+}
+.role-time,
+.role-place,
+.role-modifier {
+  background: var(--vi-soft);
+  border: 1px solid var(--vi-border);
+  color: var(--vi-anchor);
+}
+.role-particle,
+.role-aux {
+  background: var(--paper-inset);
+  border: 1px solid var(--rule-strong);
+  color: var(--ink-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-enter {
+    animation: kbFadeOnly 150ms ease both;
+  }
+  .kb-press:active:not(:disabled),
+  .kb-lift:hover {
+    transform: none;
+  }
+}
+
+@keyframes kbFadeOnly {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
