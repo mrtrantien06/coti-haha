@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,13 +10,12 @@ import {
   Lightbulb,
   PanelLeftClose,
   PanelLeftOpen,
-  Pause,
-  Play,
   RotateCcw,
   X,
 } from 'lucide-react';
 import { stageOf } from '../course/curriculum';
 import { buildClassroomDeck, extractLessonVocab } from '../course/classroomBuilder';
+import { buildVideoTimeline } from '../course/videoLessonScript';
 import {
   findLessonById,
   findScopedLessonById,
@@ -27,8 +26,7 @@ import { getLessonHook } from '../course/newbieGuide';
 import { getNotebookPagesForContext } from '../course/notebookData';
 import { getSceneArtForLesson } from '../course/sceneArt';
 import type { Lesson, QuizQuestion } from '../course/types';
-import type { LangCode } from '../types/learning';
-import { speak, stopSpeaking } from '../lib/speech';
+import { stopSpeaking } from '../lib/speech';
 import {
   isLanguageActive,
   updatePreferences,
@@ -38,6 +36,7 @@ import { completeLesson, openLesson, useProgress } from '../app/progress';
 import { isUnlocked } from '../app/plan';
 import { BlockView } from '../ui/Blocks';
 import { BrandMark } from '../ui/BrandMark';
+import { InteractiveVideoStage } from '../ui/InteractiveVideoStage';
 import { openLanguageSwitcher } from '../ui/LanguageSwitcherModal';
 import { openStudyNotebook } from '../ui/StudyNotebookDrawer';
 import {
@@ -72,15 +71,13 @@ export function LessonPage({ id }: { id: string }) {
   const [slideAnswers, setSlideAnswers] = useState<Record<string, number>>({});
   const [attempt, setAttempt] = useState(0);
   const [wrongOnlyIds, setWrongOnlyIds] = useState<string[] | null>(null);
-  const [narrating, setNarrating] = useState(false);
-  const [speechSlow, setSpeechSlow] = useState(false);
   const [chapterOpen, setChapterOpen] = useState(() =>
     typeof window !== 'undefined' ? !window.matchMedia('(max-width: 960px)').matches : true
   );
+  const theaterShellRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     stopSpeaking();
-    setNarrating(false);
     if (lesson) openLesson(lesson.id);
     window.scrollTo({ top: 0 });
     setActiveTab(lesson?.checkpoint ? 'quiz' : 'classroom');
@@ -100,6 +97,11 @@ export function LessonPage({ id }: { id: string }) {
   const slides = useMemo(
     () => (lesson ? buildClassroomDeck(lesson) : []),
     [lesson]
+  );
+
+  const videoTimeline = useMemo(
+    () => (lesson ? buildVideoTimeline(lesson, slides) : null),
+    [lesson, slides]
   );
 
   const vocabEntries = useMemo(
@@ -124,43 +126,8 @@ export function LessonPage({ id }: { id: string }) {
   const safeSlideIdx = Math.min(slideIdx, Math.max(0, slides.length - 1));
   const currentSlide = slides[safeSlideIdx];
 
-  const slideAudio = useMemo((): { text: string; lang: LangCode } | null => {
-    if (!lesson || !currentSlide) return null;
-    if (currentSlide.drill?.audioText) {
-      return {
-        text: currentSlide.drill.audioText,
-        lang: currentSlide.drill.audioLang ?? 'en',
-      };
-    }
-    if (sceneArt?.dialogueJa && (lesson.track === 'jp' || lesson.track === 'both')) {
-      return { text: sceneArt.dialogueJa, lang: 'ja' };
-    }
-    if (sceneArt?.dialogueEn) {
-      return { text: sceneArt.dialogueEn, lang: 'en' };
-    }
-    const firstVocab = vocabEntries[0];
-    if (firstVocab) {
-      return { text: firstVocab.term, lang: firstVocab.lang };
-    }
-    return { text: currentSlide.memoryTip ?? lesson.summary, lang: 'vi' };
-  }, [lesson, currentSlide, sceneArt, vocabEntries]);
-
-  const toggleNarration = () => {
-    if (narrating) {
-      stopSpeaking();
-      setNarrating(false);
-      return;
-    }
-    if (!slideAudio) return;
-    setNarrating(true);
-    speak(slideAudio.text, slideAudio.lang, speechSlow ? 0.72 : 0.95, () => {
-      setNarrating(false);
-    });
-  };
-
   const goToSlide = (idx: number) => {
     stopSpeaking();
-    setNarrating(false);
     const clamped = Math.max(0, Math.min(slides.length - 1, idx));
     setSlideIdx(clamped);
     setVisitedSlides((v) => (v.includes(clamped) ? v : [...v, clamped]));
@@ -183,21 +150,11 @@ export function LessonPage({ id }: { id: string }) {
       } else if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
         e.preventDefault();
         setChapterOpen((v) => !v);
-      } else if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'A') {
-        e.preventDefault();
-        toggleNarration();
-      } else if (['1', '2', '3', '4'].includes(e.key) && currentSlide?.drill) {
-        const optIdx = Number(e.key) - 1;
-        if (optIdx >= 0 && optIdx < currentSlide.drill.options.length) {
-          e.preventDefault();
-          const drillId = currentSlide.drill.id;
-          setSlideAnswers((prev) => ({ ...prev, [drillId]: optIdx }));
-        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTab, slides.length, safeSlideIdx, currentSlide, narrating, speechSlow, slideAudio]);
+  }, [activeTab, slides.length, safeSlideIdx]);
 
   if (!lesson) {
     return (
@@ -252,11 +209,8 @@ export function LessonPage({ id }: { id: string }) {
     prefs.studyMode
   );
 
-  const narratorCaption =
-    currentSlide?.memoryTip ?? currentSlide?.drill?.prompt ?? currentSlide?.title ?? lesson.summary;
-
   return (
-    <div className="theater-shell" data-translatable>
+    <div className="theater-shell" data-translatable ref={theaterShellRef}>
       {/* CALM SUMI-INK 52PX TOPBAR */}
       <header className="theater-topbar">
         <div className="theater-topbar__left">
@@ -305,7 +259,6 @@ export function LessonPage({ id }: { id: string }) {
                   data-active={selected ? 'true' : undefined}
                   onClick={() => {
                     stopSpeaking();
-                    setNarrating(false);
                     setActiveTab(mode.id);
                   }}
                 >
@@ -326,294 +279,89 @@ export function LessonPage({ id }: { id: string }) {
         </div>
       </header>
 
-      {/* CLASSROOM MODE: COLLAPSIBLE CHAPTER RAIL + FULL-WIDTH STONE-PAPER STAGE + NARRATOR DOCK */}
-      {activeTab === 'classroom' && currentSlide && (
+      {/* CLASSROOM MODE: INTERACTIVE VIDEO LECTURE STAGE */}
+      {activeTab === 'classroom' && currentSlide && videoTimeline && sceneArt && (
         <div className="theater-body" data-chapters-open={chapterOpen ? 'true' : 'false'}>
           {chapterOpen && (
             <nav className="theater-chapter-rail" aria-label="Các bước trong bài">
-            {slides.map((s, idx) => {
-              const active = idx === safeSlideIdx;
-              const seen = visitedSlides.includes(idx);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  className="theater-chapter-btn"
-                  data-active={active ? 'true' : undefined}
-                  data-done={seen ? 'true' : undefined}
-                  onClick={() => goToSlide(idx)}
-                >
-                  <span className="theater-chapter-btn__num">
-                    {seen && !active ? <Check aria-hidden width={13} height={13} /> : idx + 1}
-                  </span>
-                  <span className="theater-chapter-btn__label">{s.title}</span>
-                </button>
-              );
-            })}
-            </nav>
-          )}
-
-          <div className="theater-stage-wrap">
-            <main className="theater-canvas" aria-label={currentSlide.title}>
-              <div className="theater-canvas__head">
-                <div>
-                  <div className="slide-counter">{currentSlide.stepLabel}</div>
-                  <h2 className="lesson-slide-title">{currentSlide.title}</h2>
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                  {shouldWeanRomaji && (
-                    <button
-                      type="button"
-                      className="btn btn--secondary btn--sm"
-                      onClick={() => updatePreferences({ showRomaji: false })}
-                      title="Tuần 4+: nên tắt Romaji để đọc thẳng chữ Kana"
-                    >
-                      <EyeOff aria-hidden width={14} height={14} />
-                      Tắt Romaji (Tuần 4+)
-                    </button>
-                  )}
-                  {result && (
-                    <span className="num" style={{ color: 'var(--ok)', fontSize: '0.8125rem', fontWeight: 700 }}>
-                      Đã đạt {result.score}/{result.total}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {!inActiveScope && (
-                <div className="margin-callout margin-callout--ochre" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                  <span>
-                    Bài này thuộc nhánh <strong>{trackLabel(lesson.track)}</strong> (ngoài chế độ <strong>{activeModeLabel}</strong>).
-                  </span>
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={openLanguageSwitcher}>
-                    <Globe2 aria-hidden width={14} height={14} />
-                    Đổi ngôn ngữ
-                  </button>
-                </div>
-              )}
-
-              <div className="theater-canvas__grid">
-                <div className="theater-canvas__main">
-                  {currentSlide.kind === 'intro' && (
-                    <>
-                      <p className="hand-sentence">
-                        {getLessonHook(lesson.id, lesson.summary)}
-                      </p>
-                      {lesson.goals.length > 0 && (
-                        <ul className="dot-list" style={{ margin: 0 }}>
-                          {lesson.goals.map((g, i) => (
-                            <li key={i}>{g}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </>
-                  )}
-
-                  {currentSlide.blocks.map((b, i) => (
-                    <BlockView key={`${currentSlide.id}-b-${i}`} block={b} index={i} />
-                  ))}
-
-                  {currentSlide.kind === 'summary' && currentSlide.memoryTip && (
-                    <p className="hand-sentence">{currentSlide.memoryTip}</p>
-                  )}
-
-                  {currentSlide.drill && (() => {
-                    const drill = currentSlide.drill;
-                    const chosen = slideAnswers[drill.id];
-                    const done = chosen !== undefined;
-                    const isRight = chosen === drill.correctIndex;
-                    const slotState = !done ? undefined : isRight ? 'right' : 'wrong';
-
-                    return (
-                      <div className="lesson-inline-drill" aria-label="Kiểm tra nhanh tại chỗ">
-                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                          <span className="blank-drill__kicker">
-                            Thực hành nhanh (bấm phím <kbd className="kbd-cap">1</kbd>–<kbd className="kbd-cap">{drill.options.length}</kbd>)
-                          </span>
-                          {drill.audioText && (
-                            <Audio text={drill.audioText} lang={drill.audioLang ?? 'en'} slow />
-                          )}
-                        </div>
-
-                        <p style={{ margin: 0, fontWeight: 600, fontSize: '0.9375rem', lineHeight: 1.5 }}>
-                          {drill.prompt}
-                        </p>
-
-                        {(drill.sentenceBefore || drill.sentenceAfter) && (
-                          <p className="hand-sentence" lang={drill.audioLang ?? 'en'}>
-                            <span>{drill.sentenceBefore}</span>
-                            <span className="blank-drill__slot" data-state={slotState}>
-                              {done ? drill.options[chosen] : '___'}
-                            </span>
-                            <span>{drill.sentenceAfter}</span>
-                          </p>
-                        )}
-
-                        <div className="theater-tiles" role="group" aria-label="Chọn đáp án kiểm tra nhanh">
-                          {drill.options.map((opt, oIdx) => {
-                            const selected = chosen === oIdx;
-                            const tileState = !done
-                              ? undefined
-                              : oIdx === drill.correctIndex
-                                ? 'right'
-                                : selected
-                                  ? 'wrong'
-                                  : undefined;
-                            return (
-                              <button
-                                key={oIdx}
-                                type="button"
-                                className="theater-tile"
-                                data-selected={selected ? 'true' : undefined}
-                                data-state={tileState}
-                                aria-pressed={selected}
-                                onClick={() =>
-                                  setSlideAnswers((prevAns) => ({
-                                    ...prevAns,
-                                    [drill.id]: oIdx,
-                                  }))
-                                }
-                              >
-                                <kbd className="kbd-cap">{oIdx + 1}</kbd>
-                                <span>{opt}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {done && (
-                          <p
-                            className="teacher-note"
-                            role="status"
-                            style={{ color: isRight ? 'var(--ok)' : 'var(--red)', marginTop: 6 }}
-                          >
-                            {isRight ? <Check aria-hidden /> : <Lightbulb aria-hidden />}
-                            <span>
-                              <strong>{isRight ? 'Chính xác: ' : 'Chú ý bẫy: '}</strong>
-                              {drill.trapWhyVi}
-                            </span>
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                {sceneArt && (
-                  <aside className="theater-canvas__aside" aria-label="Bối cảnh tình huống bài học">
-                    <figure className="art-plate" style={{ margin: 0 }}>
-                      <img src={sceneArt.src} alt={sceneArt.altVi} loading="eager" />
-                      <figcaption className="art-plate__caption">
-                        {sceneArt.labelVi}
-                      </figcaption>
-                    </figure>
-
-                    <div className="scene-bubble">
-                      {(sceneArt.dialogueJa && (lesson.track === 'jp' || lesson.track === 'both')) ? (
-                        <p className="scene-bubble__line jp" lang="ja">{sceneArt.dialogueJa}</p>
-                      ) : sceneArt.dialogueEn ? (
-                        <p className="scene-bubble__line" lang="en">{sceneArt.dialogueEn}</p>
-                      ) : null}
-                      <p className="scene-bubble__vi">{sceneArt.dialogueVi}</p>
-                    </div>
-                  </aside>
-                )}
-              </div>
-            </main>
-
-            {/* DOCKED BOTTOM CINEMA NARRATOR SCRUBBER */}
-            <footer className="theater-dock" aria-label="Thanh điều khiển bài giảng và đọc mẫu">
-              <div className="theater-timeline" role="navigation" aria-label="Tiến độ các bước">
-                {slides.map((s, idx) => (
+              {slides.map((s, idx) => {
+                const active = idx === safeSlideIdx;
+                const seen = visitedSlides.includes(idx);
+                const hasDrill = Boolean(s.drill);
+                return (
                   <button
                     key={s.id}
                     type="button"
-                    className="theater-timeline__step"
-                    aria-label={`Bước ${idx + 1}: ${s.title}`}
-                    data-active={idx === safeSlideIdx ? 'true' : undefined}
-                    data-done={visitedSlides.includes(idx) && idx !== safeSlideIdx ? 'true' : undefined}
+                    className="theater-chapter-btn"
+                    data-active={active ? 'true' : undefined}
+                    data-done={seen ? 'true' : undefined}
                     onClick={() => goToSlide(idx)}
-                  />
-                ))}
+                  >
+                    <span className="theater-chapter-btn__num">
+                      {seen && !active ? <Check aria-hidden width={13} height={13} /> : idx + 1}
+                    </span>
+                    <span className="theater-chapter-btn__label">{s.title}</span>
+                    {hasDrill && (
+                      <span className="iv-rail-dot" title="Có câu bấm chọn phản xạ" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          <div className="theater-stage-wrap iv-stage-wrap">
+            {!inActiveScope && (
+              <div className="iv-scope-note">
+                <span>
+                  Bài này thuộc nhánh <strong>{trackLabel(lesson.track)}</strong> (ngoài chế độ <strong>{activeModeLabel}</strong>).
+                </span>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={openLanguageSwitcher}>
+                  <Globe2 aria-hidden width={14} height={14} />
+                  Đổi ngôn ngữ
+                </button>
               </div>
+            )}
 
-              <div className="theater-dock__row">
-                <div className="theater-dock__narrator">
+            <InteractiveVideoStage
+              timeline={videoTimeline}
+              sceneIndex={safeSlideIdx}
+              sceneArt={sceneArt}
+              lessonTrack={lesson.track}
+              slideAnswers={slideAnswers}
+              onSelectAnswer={(drillId, optionIdx) =>
+                setSlideAnswers((prevAns) => ({
+                  ...prevAns,
+                  [drillId]: optionIdx,
+                }))
+              }
+              onSelectScene={goToSlide}
+              onFinishLesson={() => {
+                stopSpeaking();
+                setActiveTab('quiz');
+              }}
+              fullscreenTargetRef={theaterShellRef}
+              romajiWeanSlot={
+                shouldWeanRomaji ? (
                   <button
                     type="button"
-                    className="theater-play-btn"
-                    onClick={toggleNarration}
-                    aria-label={narrating ? 'Tạm dừng đọc mẫu' : 'Nghe đọc mẫu bước này'}
+                    className="btn btn--secondary btn--sm"
+                    onClick={() => updatePreferences({ showRomaji: false })}
+                    title="Tuần 4+: nên tắt Romaji để đọc thẳng chữ Kana"
                   >
-                    {narrating ? <Pause aria-hidden width={16} height={16} /> : <Play aria-hidden width={16} height={16} />}
+                    <EyeOff aria-hidden width={14} height={14} />
+                    Tắt Romaji
                   </button>
-
-                  <div className="theater-wave" data-playing={narrating ? 'true' : 'false'} aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-
-                  <p className="theater-caption" title={narratorCaption}>
-                    {narratorCaption}
-                  </p>
-                </div>
-
-                <div className="theater-dock__nav">
-                  <button
-                    type="button"
-                    className="theater-mode-btn"
-                    onClick={() => setSpeechSlow((s) => !s)}
-                    aria-pressed={speechSlow}
-                    title="Đổi tốc độ đọc mẫu"
-                  >
-                    <span className="num">{speechSlow ? '0.75×' : '1×'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="theater-back-btn"
-                    disabled={safeSlideIdx === 0}
-                    onClick={() => goToSlide(safeSlideIdx - 1)}
-                    aria-label="Bước trước"
-                  >
-                    <ArrowLeft aria-hidden width={15} height={15} />
-                  </button>
-
-                  {safeSlideIdx < slides.length - 1 ? (
-                    <button
-                      type="button"
-                      className="theater-back-btn"
-                      style={{ background: '#ffffff', color: '#141518', borderColor: '#ffffff', fontWeight: 600 }}
-                      onClick={() => goToSlide(safeSlideIdx + 1)}
-                    >
-                      <span>Tiếp theo</span>
-                      <ArrowRight aria-hidden width={15} height={15} />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="theater-back-btn"
-                      style={{ background: '#ffffff', color: '#141518', borderColor: '#ffffff', fontWeight: 600 }}
-                      onClick={() => {
-                        stopSpeaking();
-                        setNarrating(false);
-                        setActiveTab('quiz');
-                      }}
-                    >
-                      <span>Làm kiểm tra</span>
-                      <ArrowRight aria-hidden width={15} height={15} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </footer>
+                ) : undefined
+              }
+              scoreBadgeSlot={
+                result ? (
+                  <span className="num" style={{ color: 'var(--ok)', fontSize: '0.8125rem', fontWeight: 700 }}>
+                    Đã đạt {result.score}/{result.total}
+                  </span>
+                ) : undefined
+              }
+            />
           </div>
         </div>
       )}
