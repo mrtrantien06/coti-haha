@@ -1,0 +1,79 @@
+/*
+  Aliases for the two screens kept from the previous app (AuthModal, which the
+  login work will replace, and the LingoLens desktop download page). They read
+  the old variable names; these map them onto the current palette.
+*/
+:root {
+  --paper-canvas: var(--ground);
+  --paper-surface: var(--surface);
+  --paper-elevated: var(--surface);
+  --paper-inset: var(--panel);
+  --paper-hover: var(--panel);
+  --ink-primary: var(--ink);
+  --ink-secondary: var(--ink-2);
+  --ink-tertiary: var(--ink-3);
+  --ink-muted: var(--ink-3);
+  --rule-subtle: var(--rule);
+  --rule-focus: var(--plate);
+  --indigo-seal: var(--plate);
+  --indigo-seal-hover: var(--plate-2);
+  --indigo-soft: #e3e8f4;
+  --indigo-border: #c4cde3;
+  --jp-jade: var(--ok);
+  --jp-jade-hover: #175c39;
+  --jp-soft: var(--ok-soft);
+  --jp-border: #b9dcc8;
+  --trap-vermilion: var(--red);
+  --trap-soft: var(--red-soft);
+  --trap-border: #f2c3bb;
+  --vi-anchor: var(--amber-ink);
+  --vi-soft: var(--amber-soft);
+  --vi-border: #ecd3a6;
+  --ok-moss: var(--ok);
+  --ok-border: #b9dcc8;
+  --shadow-card: var(--shadow);
+  --shadow-popover: var(--shadow-pop);
+  --font-sans: var(--font-ui);
+  --font-serif: var(--font-display);
+  --font-mono: ui-monospace, "Cascadia Mono", monospace;
+  --radius-control: var(--r-sm);
+  --radius-card: var(--r-lg);
+  --radius-sheet: 22px;
+  --radius-pill: 999px;
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.font-ipa {
+  font-family: var(--font-ipa);
+}
+
+.font-jp {
+  font-family: var(--font-jp);
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+}
+
+.kb-card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-lg);
+}
+
+.kb-inset {
+  background: var(--panel);
+  border-radius: var(--r-md);
+}
+
+.kb-press {
+  transition: transform 160ms var(--ease-out);
+}
+
+.kb-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.kb-enter {
+  animation: pop-in 220ms var(--ease-out);
+}

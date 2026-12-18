@@ -1,3 +1,4 @@
+import { getPreferences } from '../app/preferences';
 import {
   EN_NUANCE_ENTRIES,
   EXACT_CURATED_SENTENCES,
@@ -13,6 +14,7 @@ import {
 import type {
   LangCode,
   RubySegment,
+  StudyLanguageId,
   TranslationDictionaryGroup,
   TranslationResult,
   TranslationToken,
@@ -45,19 +47,42 @@ interface ProxyTranslateResponse {
 const HISTORY_STORAGE_KEY = 'kotobridge.translate.history.v1';
 const MAX_HISTORY_ITEMS = 12;
 
-const JP_CHAR_REGEX = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u3400-\u4DBF「」『』。、]/;
-const VI_DIACRITIC_REGEX =
-  /[ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/i;
+const KO_HANGUL_REGEX = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/;
+const JP_KANA_REGEX = /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F]/;
+const CJK_HANZI_REGEX = /[\u4E00-\u9FFF\u3400-\u4DBF]/;
+
+/** Diacritics & letters that exist ONLY in Vietnamese (never in French or German). */
+const VI_UNIQUE_DIACRITIC_REGEX =
+  /[ăđơưáảãạắằẳẵặấầẩẫậẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúủũụứừửữựýỳỷỹỵ]/i;
+const VI_SHARED_DIACRITIC_REGEX = /[âêôàèéù]/i;
 const VI_ASCII_PHRASE_REGEX =
-  /\b(xin chao|cam on|khong sao|tieng viet|tieng nhat|tieng anh|toi muon|ban co the|xin loi)\b/i;
+  /\b(xin chao|cam on|khong sao|tieng viet|tieng nhat|tieng anh|tieng trung|tieng han|tieng duc|tieng phap|toi muon|ban co the|xin loi)\b/i;
+
+const DE_CHAR_REGEX = /[äöüßÄÖÜ]/;
+const DE_WORD_REGEX =
+  /\b(ich|nicht|kein|keine|keinen|und|ist|sind|ein|eine|einen|wir|sie|mit|auf|für|danke|guten|bitte|heiße|spreche|komme|heute|morgen|bekomme|bekommen)\b/i;
+
+const FR_CHAR_REGEX = /[çœæÇŒÆ]/;
+const FR_WORD_REGEX =
+  /\b(je|suis|est|sont|les|des|une|dans|pour|avec|pas|merci|bonjour|bonsoir|très|vous|nous|mais|où|voudrais|actuellement|librairie)\b|(?:^|\s)(?:c'est|j'ai|n'est|s'il|qu'il|l'addition)\b/i;
 
 export function detectLanguage(text: string): LangCode {
   const trimmed = text.trim();
   if (!trimmed) return 'en';
-  if (JP_CHAR_REGEX.test(trimmed)) return 'ja';
-  if (VI_DIACRITIC_REGEX.test(trimmed)) return 'vi';
+  if (KO_HANGUL_REGEX.test(trimmed)) return 'ko';
+  if (JP_KANA_REGEX.test(trimmed)) return 'ja';
+  if (CJK_HANZI_REGEX.test(trimmed)) return 'zh';
+  if (VI_UNIQUE_DIACRITIC_REGEX.test(trimmed)) return 'vi';
   if (VI_ASCII_PHRASE_REGEX.test(trimmed)) return 'vi';
+  if (DE_CHAR_REGEX.test(trimmed) || DE_WORD_REGEX.test(trimmed)) return 'de';
+  if (FR_CHAR_REGEX.test(trimmed) || FR_WORD_REGEX.test(trimmed)) return 'fr';
+  if (VI_SHARED_DIACRITIC_REGEX.test(trimmed)) return 'vi';
   return 'en';
+}
+
+function toProxyLangCode(lang: LangCode): string {
+  if (lang === 'zh') return 'zh-CN';
+  return lang;
 }
 
 function normalizeLookupKey(text: string): string {
@@ -293,6 +318,154 @@ function analyzeVietnameseHints(text: string): { grammarNotes: string[]; traps: 
   }
 
   return { grammarNotes, traps };
+}
+
+function analyzePolyglotStructureAndTraps(
+  text: string,
+  lang: StudyLanguageId
+): { grammarNotes: string[]; traps: TranslationTrap[]; tokens: TranslationToken[] } {
+  const grammarNotes: string[] = [];
+  const traps: TranslationTrap[] = [];
+  const tokens: TranslationToken[] = [];
+
+  if (lang === 'zh') {
+    if (/没有|没/.test(text)) {
+      grammarNotes.push(
+        'Phủ định tiếng Trung với 没 / 没有: dùng cho động từ sở hữu 有 ("không có") hoặc hành động đã không xảy ra trong quá khứ (tuyệt đối không dùng *不有).'
+      );
+    } else if (/不/.test(text)) {
+      grammarNotes.push(
+        'Phủ định với 不 (bù): dùng cho hiện tại, tương lai, thói quen và tính từ. Chú ý biến điệu thành "bú" khi đứng trước thanh 4 (như 不是 bú shì).'
+      );
+    }
+    if (/吗[？?\s]*$/.test(text)) {
+      grammarNotes.push('Trợ từ nghi vấn 吗 (ma) đặt cuối câu trần thuật để tạo câu hỏi Có/Không mà không cần đảo ngữ.');
+    }
+    if (/走/.test(text) && !/奔走/.test(text)) {
+      traps.push({
+        title: 'Bẫy Hán-Việt giả hiệu: 走 (Tẩu)',
+        wrongIdea: 'Dịch theo âm Hán-Việt "tẩu" là chạy trốn / chạy bộ',
+        rightMeaning: 'Trong tiếng Trung hiện đại, 走 (zǒu) là "đi bộ" hoặc "rời đi" (chạy là 跑 pǎo)',
+        explanation: 'Ví dụ: "我们走吧" = Chúng mình đi thôi!',
+      });
+    }
+    if (/爱人/.test(text)) {
+      traps.push({
+        title: 'Bẫy Hán-Việt: 爱人 (Ái nhân)',
+        wrongIdea: 'Hiểu nhầm là nhân tình lén lút',
+        rightMeaning: 'Vợ hoặc chồng hợp pháp (cách gọi lịch sự ở Trung Quốc đại lục)',
+        explanation: 'Đây là danh từ trang nhã dùng để giới thiệu người bạn đời chính thức.',
+      });
+    }
+    if (/小心/.test(text)) {
+      traps.push({
+        title: 'Bẫy Hán-Việt: 小心 (Tiểu tâm)',
+        wrongIdea: 'Lòng dạ nhỏ nhen, hẹp hòi',
+        rightMeaning: 'Cẩn thận, coi chừng!',
+        explanation: 'Thường gặp trên biển báo như 小心地滑 (Cẩn thận sàn trơn).',
+      });
+    }
+    if (/意思/.test(text)) {
+      grammarNotes.push('Từ đa nghĩa 意思 (yìsi): 有意思 = thú vị; 不好意思 = ngại quá / xin lỗi làm phiền một chút.');
+    }
+  } else if (lang === 'ko') {
+    const foundParticles: string[] = [];
+    if (/[은는]/.test(text)) foundParticles.push('은/는 (tiểu từ chủ đề)');
+    if (/[이가]/.test(text)) foundParticles.push('이/가 (tiểu từ chủ ngữ)');
+    if (/[을를]/.test(text)) foundParticles.push('을/를 (tiểu từ tân ngữ)');
+    if (/에서/.test(text)) foundParticles.push('에서 (nơi diễn ra hành động)');
+    if (foundParticles.length > 0) {
+      grammarNotes.push(`Khung câu S–O–V Tiếng Hàn (Động từ đứng cuối): phát hiện ${foundParticles.join(' · ')}.`);
+    }
+    if (/(습니다|습니까)[.?!\s]*$/.test(text)) {
+      grammarNotes.push('Đuôi kính ngữ trang trọng -습니다/-습니까 (chú ý biến âm mũi ㅂ + ㄴ đọc thành [ㅁ+ㄴ], ví dụ 감사합니다 đọc gamsahamnida).');
+    } else if (/요[.?!\s]*$/.test(text)) {
+      grammarNotes.push('Đuôi lịch sự chuẩn giao tiếp hằng ngày -아요/-어요/해요.');
+    }
+    if (/안녕히\s*계세요/.test(text) || /안녕히\s*가세요/.test(text)) {
+      traps.push({
+        title: 'Phân biệt chào tạm biệt Hàn Quốc: 계세요 vs 가세요',
+        wrongIdea: 'Dùng lẫn lộn một câu chào cho mọi trường hợp ra về',
+        rightMeaning: '안녕히 계세요 nói với người Ở LẠI; 안녕히 가세요 nói với người RỜI ĐI',
+        explanation: '계시다 = ở lại (kính ngữ); 가다 = đi.',
+      });
+    }
+  } else if (lang === 'de') {
+    grammarNotes.push(
+      'Quy tắc cốt lõi Tiếng Đức: Động từ đã chia luôn khóa ở vị trí số 2 (Luật V2) trong mệnh đề chính, và mọi Danh từ luôn viết hoa chữ cái đầu.'
+    );
+    if (/\bbekomm(e|st|t|en)\b/i.test(text)) {
+      traps.push({
+        title: 'Bẫy từ đồng dạng Anh – Đức: bekommen ≠ become!',
+        wrongIdea: 'Dịch "bekommen" là trở thành (become)',
+        rightMeaning: 'Nhận được, gọi dùng món (tương đương to receive / to get; "trở thành" là werden)',
+        explanation: 'Ví dụ: "Ich bekomme ein Paket" = Tôi nhận được một kiện hàng.',
+      });
+    }
+    if (/\bGift\b/.test(text)) {
+      traps.push({
+        title: 'Bẫy nguy hiểm Anh – Đức: das Gift ≠ món quà!',
+        wrongIdea: 'Tưởng "Gift" là quà tặng giống tiếng Anh',
+        rightMeaning: 'Chất độc / thuốc độc! (Món quà trong tiếng Đức là das Geschenk)',
+        explanation: 'Tuyệt đối không dùng chữ Gift khi tặng quà bằng tiếng Đức.',
+      });
+    }
+  } else if (lang === 'fr') {
+    if (/\b(ne|n['’])\s*\w+\s+pas\b/i.test(text)) {
+      grammarNotes.push('Cấu trúc phủ định kẹp đôi "ne (n’) + Động từ đã chia + pas" trong tiếng Pháp.');
+    }
+    if (/\bj['’]ai\s+(\w+\s+ans|faim|soif|froid|chaud|peur)\b/i.test(text)) {
+      traps.push({
+        title: 'Cấu trúc tiếng Pháp dùng AVOIR (có) thay vì ÊTRE (là)',
+        wrongIdea: 'Dùng "Je suis..." theo thói quen "I am..." của tiếng Anh',
+        rightMeaning: 'Tuổi tác và cảm giác đói, khát, nóng, lạnh trong tiếng Pháp bắt buộc đi với động từ avoir (J’ai...)',
+        explanation: 'Ví dụ: J’ai vingt ans (Tôi 20 tuổi), J’ai faim (Tôi đói bụng).',
+      });
+    }
+    if (/\bactuellement\b/i.test(text)) {
+      traps.push({
+        title: 'Faux ami (Bạn giả Anh – Pháp): actuellement ≠ actually!',
+        wrongIdea: 'Dịch là "thực ra thì" theo chữ actually tiếng Anh',
+        rightMeaning: 'Hiện tại, ngay lúc này (= currently; còn "thực ra" là en fait)',
+        explanation: 'Một trong những bẫy từ vựng phổ biến nhất khi học tiếng Pháp từ nền tiếng Anh.',
+      });
+    }
+    if (/\blibrairie\b/i.test(text)) {
+      traps.push({
+        title: 'Faux ami (Bạn giả Anh – Pháp): la librairie ≠ library!',
+        wrongIdea: 'Dịch là thư viện mượn sách',
+        rightMeaning: 'Hiệu bán sách (= bookstore; còn thư viện là la bibliothèque)',
+        explanation: 'Đừng hẹn bạn đi mượn sách ở la librairie!',
+      });
+    }
+    if (/\battend(s|ons|ez|ent|re)\b/i.test(text)) {
+      traps.push({
+        title: 'Faux ami: attendre ≠ attend!',
+        wrongIdea: 'Dịch là tham dự (attend a meeting)',
+        rightMeaning: 'Chờ đợi (= to wait for; còn tham dự là assister à)',
+        explanation: 'J’attends le bus = Tôi đang đợi xe buýt.',
+      });
+    }
+  }
+
+  // Lightweight word/character chunking for token strip
+  const rawParts =
+    lang === 'zh'
+      ? text.split(/([，。！？、\s]+)/).filter((s) => s.trim() && !/^[，。！？、\s]+$/.test(s))
+      : text
+          .split(/\s+/)
+          .map((w) => w.replace(/^[.,!?;:«»"()]+|[.,!?;:«»"()]+$/g, ''))
+          .filter(Boolean);
+
+  for (const part of rawParts.slice(0, 10)) {
+    tokens.push({
+      surface: part,
+      role: lang === 'zh' ? 'Vế / Cụm Hán tự' : lang === 'ko' ? 'Cụm 어절 (Eojeol)' : 'Từ thành phần',
+      glossVi: `thành phần trong câu`,
+    });
+  }
+
+  return { grammarNotes, traps, tokens };
 }
 
 function tokenizeEnglish(text: string, matchedEntries: EnNuanceEntry[]): TranslationToken[] {
@@ -556,7 +729,11 @@ async function callTranslateProxy(
     const res = await fetch('/api/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, sl, tl }),
+      body: JSON.stringify({
+        text,
+        sl: toProxyLangCode(sl),
+        tl: toProxyLangCode(tl),
+      }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -638,19 +815,43 @@ export function clearTranslationHistory(): void {
   }
 }
 
+function resolvePreferredStudyTargets(
+  preferredTargets?: readonly StudyLanguageId[]
+): StudyLanguageId[] {
+  if (preferredTargets && preferredTargets.length > 0) {
+    return [...new Set(preferredTargets)];
+  }
+  const prefs = getPreferences() as { activeLanguages?: StudyLanguageId[] };
+  if (prefs.activeLanguages && prefs.activeLanguages.length > 0) {
+    return [...new Set(prefs.activeLanguages)];
+  }
+  return ['en', 'ja'];
+}
+
 export async function translateWithNuance(
   text: string,
-  sourceLang: LangCode | 'auto'
+  sourceLang: LangCode | 'auto',
+  preferredTargets?: readonly StudyLanguageId[]
 ): Promise<RichTranslationResult> {
   const trimmed = text.trim();
   const resolvedLang: LangCode = sourceLang === 'auto' ? detectLanguage(trimmed) : sourceLang;
+  const studyTargets = resolvePreferredStudyTargets(preferredTargets);
+
+  const pickCompanionTarget = (src: LangCode): StudyLanguageId => {
+    if (src === 'vi') {
+      return studyTargets[0] ?? 'en';
+    }
+    const otherActive = studyTargets.find((l) => l !== src);
+    if (otherActive) return otherActive;
+    return src === 'en' ? 'ja' : 'en';
+  };
 
   if (!trimmed) {
     return {
       sourceLang: resolvedLang,
       sourceText: '',
       viNatural: '',
-      altLang: resolvedLang === 'en' ? 'ja' : 'en',
+      altLang: pickCompanionTarget(resolvedLang),
       altText: '',
       dictionary: [],
       tokens: [],
@@ -660,18 +861,25 @@ export async function translateWithNuance(
     };
   }
 
-  // 1. Always run local curated & structural analyzers
+  // 1. Always run local curated & structural analyzers across all 7 languages
   const curatedExact = findCuratedSentence(trimmed);
   const enMatches = resolvedLang === 'en' ? matchEnglishNuances(trimmed) : [];
   const jpMatches = resolvedLang === 'ja' ? matchJapaneseNuances(trimmed) : [];
-  const viHints = resolvedLang === 'vi' ? analyzeVietnameseHints(trimmed) : { grammarNotes: [], traps: [] };
+  const viHints =
+    resolvedLang === 'vi' ? analyzeVietnameseHints(trimmed) : { grammarNotes: [], traps: [] };
+  const polyHints =
+    resolvedLang !== 'en' && resolvedLang !== 'ja' && resolvedLang !== 'vi'
+      ? analyzePolyglotStructureAndTraps(trimmed, resolvedLang)
+      : { grammarNotes: [], traps: [], tokens: [] };
 
   const localGrammarNotes =
     resolvedLang === 'en'
       ? analyzeEnglishGrammar(trimmed, enMatches)
       : resolvedLang === 'ja'
         ? analyzeJapaneseStructure(trimmed)
-        : viHints.grammarNotes;
+        : resolvedLang === 'vi'
+          ? viHints.grammarNotes
+          : polyHints.grammarNotes;
 
   const localTraps: TranslationTrap[] = [
     ...enMatches.map((e) => ({
@@ -687,40 +895,47 @@ export async function translateWithNuance(
       explanation: j.explanation,
     })),
     ...viHints.traps,
+    ...polyHints.traps,
   ];
 
-  // 2. Call POST /api/translate in parallel for companion languages
+  // 2. Determine companion target languages according to user's active study languages
+  const primaryCompanion: StudyLanguageId = pickCompanionTarget(resolvedLang);
+  const secondaryCompanion: StudyLanguageId | undefined =
+    resolvedLang === 'vi' && studyTargets.length >= 2 ? studyTargets[1] : undefined;
+
   let primaryProxy: ProxyTranslateResponse | null = null;
   let secondaryProxy: ProxyTranslateResponse | null = null;
 
-  if (resolvedLang === 'en') {
-    const [viRes, jaRes] = await Promise.allSettled([
-      callTranslateProxy(trimmed, 'en', 'vi'),
-      callTranslateProxy(trimmed, 'en', 'ja'),
+  if (resolvedLang === 'vi') {
+    const [firstRes, secondRes] = await Promise.allSettled([
+      callTranslateProxy(trimmed, 'vi', primaryCompanion),
+      secondaryCompanion
+        ? callTranslateProxy(trimmed, 'vi', secondaryCompanion)
+        : Promise.resolve(null),
     ]);
-    primaryProxy = viRes.status === 'fulfilled' ? viRes.value : null;
-    secondaryProxy = jaRes.status === 'fulfilled' ? jaRes.value : null;
-  } else if (resolvedLang === 'ja') {
-    const [viRes, enRes] = await Promise.allSettled([
-      callTranslateProxy(trimmed, 'ja', 'vi'),
-      callTranslateProxy(trimmed, 'ja', 'en'),
-    ]);
-    primaryProxy = viRes.status === 'fulfilled' ? viRes.value : null;
-    secondaryProxy = enRes.status === 'fulfilled' ? enRes.value : null;
+    primaryProxy = firstRes.status === 'fulfilled' ? firstRes.value : null;
+    secondaryProxy = secondRes.status === 'fulfilled' ? secondRes.value : null;
   } else {
-    const [enRes, jaRes] = await Promise.allSettled([
-      callTranslateProxy(trimmed, 'vi', 'en'),
-      callTranslateProxy(trimmed, 'vi', 'ja'),
+    const [viRes, compRes] = await Promise.allSettled([
+      callTranslateProxy(trimmed, resolvedLang, 'vi'),
+      callTranslateProxy(trimmed, resolvedLang, primaryCompanion),
     ]);
-    primaryProxy = enRes.status === 'fulfilled' ? enRes.value : null;
-    secondaryProxy = jaRes.status === 'fulfilled' ? jaRes.value : null;
+    primaryProxy = viRes.status === 'fulfilled' ? viRes.value : null;
+    secondaryProxy = compRes.status === 'fulfilled' ? compRes.value : null;
   }
 
   const onlineSucceeded = Boolean(primaryProxy || secondaryProxy);
   const proxyDict = primaryProxy?.dictionary ?? [];
 
-  // 3. Merge exact curated sentence if available (never robotic!)
-  if (curatedExact && curatedExact.sourceLang === resolvedLang) {
+  // 3. Merge exact curated sentence if available AND target languages match default EN/JA pair
+  const defaultEnJaPair =
+    (resolvedLang === 'en' && primaryCompanion === 'ja') ||
+    (resolvedLang === 'ja' && primaryCompanion === 'en') ||
+    (resolvedLang === 'vi' &&
+      primaryCompanion === 'en' &&
+      (!secondaryCompanion || secondaryCompanion === 'ja'));
+
+  if (curatedExact && curatedExact.sourceLang === resolvedLang && defaultEnJaPair) {
     const mergedDict = buildSensesDictionary(enMatches, jpMatches, [
       ...(curatedExact.dictionary ?? []),
       ...proxyDict,
@@ -737,7 +952,9 @@ export async function translateWithNuance(
       sourceText: trimmed,
       sourceReading:
         curatedExact.sourceReading ??
-        (resolvedLang === 'ja' ? primaryProxy?.sourceReading || secondaryProxy?.sourceReading || undefined : undefined),
+        (resolvedLang === 'ja'
+          ? primaryProxy?.sourceReading || secondaryProxy?.sourceReading || undefined
+          : undefined),
       sourceFurigana: curatedExact.sourceFurigana,
       viNatural: curatedExact.viNatural,
       viLiteral: curatedExact.viLiteral,
@@ -748,12 +965,15 @@ export async function translateWithNuance(
       altReading:
         curatedExact.altReading ||
         (resolvedLang === 'en' ? secondaryProxy?.targetReading || undefined : undefined),
+      secondAltLang: resolvedLang === 'vi' ? secondaryCompanion : undefined,
       secondAltText:
-        curatedExact.secondAltText ??
-        (resolvedLang === 'vi' ? secondaryProxy?.translated || undefined : undefined),
+        resolvedLang === 'vi' && secondaryCompanion
+          ? curatedExact.secondAltText ?? (secondaryProxy?.translated || undefined)
+          : undefined,
       secondAltReading:
-        curatedExact.secondAltReading ??
-        (resolvedLang === 'vi' ? secondaryProxy?.targetReading || undefined : undefined),
+        resolvedLang === 'vi' && secondaryCompanion
+          ? curatedExact.secondAltReading ?? (secondaryProxy?.targetReading || undefined)
+          : undefined,
       dictionary: mergedDict,
       tokens: curatedExact.tokens,
       traps: mergedTraps,
@@ -765,7 +985,7 @@ export async function translateWithNuance(
     return exactResult;
   }
 
-  // 4. Build non-exact result by blending online proxy + curated lexicon nuances
+  // 4. Build result by blending online proxy + curated lexicon nuances across all 7 languages
   const isShortPhraseLookup =
     (resolvedLang === 'en' &&
       enMatches.length === 1 &&
@@ -785,7 +1005,9 @@ export async function translateWithNuance(
       ? tokenizeEnglish(trimmed, enMatches)
       : resolvedLang === 'ja'
         ? tokenizeJapanese(trimmed)
-        : tokenizeVietnamese(trimmed);
+        : resolvedLang === 'vi'
+          ? tokenizeVietnamese(trimmed)
+          : polyHints.tokens;
 
   const dictionary = buildSensesDictionary(enMatches, jpMatches, proxyDict);
   const traps = dedupeTraps(localTraps);
@@ -793,24 +1015,28 @@ export async function translateWithNuance(
 
   let viNatural = '';
   let viLiteral: string | undefined;
-  let altLang: 'en' | 'ja' = resolvedLang === 'en' ? 'ja' : 'en';
+  const altLang: StudyLanguageId = primaryCompanion;
   let altText = '';
   let altReading: string | undefined;
+  let secondAltLang: StudyLanguageId | undefined;
   let secondAltText: string | undefined;
   let secondAltReading: string | undefined;
   let sourceReading: string | undefined;
   let sourceFurigana: RubySegment[] | undefined;
 
   if (resolvedLang === 'en') {
-    altLang = 'ja';
     if (isShortPhraseLookup && enMatches[0]) {
       viNatural = enMatches[0].naturalVi;
       viLiteral = `Dịch từng chữ dễ hiểu sai: "${enMatches[0].literalVi}"`;
       sourceReading = enMatches[0].ipa;
-      altText = secondaryProxy?.translated || enMatches[0].jpEquivalent;
-      altReading = secondaryProxy?.targetReading || enMatches[0].jpReading;
+      altText =
+        secondaryProxy?.translated ||
+        (altLang === 'ja' ? enMatches[0].jpEquivalent : '');
+      altReading =
+        secondaryProxy?.targetReading ||
+        (altLang === 'ja' ? enMatches[0].jpReading : undefined);
     } else {
-      viNatural = primaryProxy?.translated || '';
+      viNatural = curatedExact?.viNatural || primaryProxy?.translated || '';
       if (enMatches.length > 0) {
         const primaryTrap = enMatches[0];
         viLiteral = `Tránh dịch từng chữ "${primaryTrap.key}" thành "${primaryTrap.literalVi}" — trong câu này mang nghĩa "${primaryTrap.naturalVi}".`;
@@ -818,12 +1044,17 @@ export async function translateWithNuance(
           sourceReading = primaryTrap.ipa;
         }
       }
-      altText = secondaryProxy?.translated || enMatches[0]?.jpEquivalent || '';
-      altReading = secondaryProxy?.targetReading || (altText === enMatches[0]?.jpEquivalent ? enMatches[0]?.jpReading : undefined);
+      altText =
+        secondaryProxy?.translated ||
+        (altLang === 'ja' ? enMatches[0]?.jpEquivalent || '' : '');
+      altReading =
+        secondaryProxy?.targetReading ||
+        (altLang === 'ja' && altText === enMatches[0]?.jpEquivalent
+          ? enMatches[0]?.jpReading
+          : undefined);
     }
 
     if (!viNatural) {
-      // Offline graceful fallback for English
       if (enMatches.length > 0) {
         viNatural = `Cụm trọng tâm "${enMatches[0].key}": ${enMatches[0].naturalVi}`;
       } else {
@@ -835,16 +1066,15 @@ export async function translateWithNuance(
           ? `Nghĩa gợi ý ngoại tuyến theo từ khóa: ${glossSummary}`
           : 'Đang ở chế độ ngoại tuyến — chưa có trong kho câu mẫu cục bộ. Hãy kết nối mạng rồi bấm Dịch lại để nhận bản dịch đầy đủ.';
       }
-      if (!altText && enMatches[0]) {
+      if (!altText && altLang === 'ja' && enMatches[0]) {
         altText = enMatches[0].jpEquivalent;
         altReading = enMatches[0].jpReading;
       }
       grammarNotes.push(
-        'Máy chủ dịch trực tuyến tạm thời không phản hồi — Coti Haha đang chạy bộ phân tích ngữ pháp & bẫy đọc hiểu ngoại tuyến.'
+        'Máy chủ dịch trực tuyến tạm thời không phản hồi — đang chạy bộ phân tích ngữ pháp & bẫy đọc hiểu ngoại tuyến.'
       );
     }
   } else if (resolvedLang === 'ja') {
-    altLang = 'en';
     sourceReading =
       primaryProxy?.sourceReading ||
       secondaryProxy?.sourceReading ||
@@ -859,19 +1089,27 @@ export async function translateWithNuance(
     if (exactJpMatch) {
       viNatural = exactJpMatch.naturalVi;
       viLiteral = `Dịch sát chữ: "${exactJpMatch.literalVi}"`;
-      altText = secondaryProxy?.translated || exactJpMatch.enEquivalent;
-      altReading = exactJpMatch.enIpa;
+      altText =
+        secondaryProxy?.translated ||
+        (altLang === 'en' ? exactJpMatch.enEquivalent : '');
+      altReading =
+        secondaryProxy?.targetReading ||
+        (altLang === 'en' ? exactJpMatch.enIpa : undefined);
     } else {
-      viNatural = primaryProxy?.translated || '';
-      const pragmaticTrap = jpMatches.find((j) => j.category === 'pragmatic' || j.category === 'politeness');
+      viNatural = curatedExact?.viNatural || primaryProxy?.translated || '';
+      const pragmaticTrap = jpMatches.find(
+        (j) => j.category === 'pragmatic' || j.category === 'politeness'
+      );
       if (pragmaticTrap) {
         viLiteral = `Sắc thái gốc của "${pragmaticTrap.key}" (dịch đen: "${pragmaticTrap.literalVi}") thực chất mang ý: ${pragmaticTrap.naturalVi}.`;
       }
-      altText = secondaryProxy?.translated || jpMatches[0]?.enEquivalent || '';
+      altText =
+        secondaryProxy?.translated ||
+        (altLang === 'en' ? jpMatches[0]?.enEquivalent || '' : '');
+      altReading = secondaryProxy?.targetReading || undefined;
     }
 
     if (!viNatural) {
-      // Offline graceful fallback for Japanese — prioritize pragmatic/politeness/grammar over raw particles
       const bestMatch =
         jpMatches.find((j) => j.category === 'pragmatic') ??
         jpMatches.find((j) => j.category === 'politeness') ??
@@ -889,25 +1127,47 @@ export async function translateWithNuance(
           : 'Đang ở chế độ ngoại tuyến — hãy kiểm tra kết nối mạng và thử dịch lại để xem bản dịch tiếng Việt hoàn chỉnh.';
       }
       grammarNotes.push(
-        'Không kết nối được máy chủ dịch trực tuyến — Coti Haha đang tách trợ từ và phân tích cấu trúc câu tiếng Nhật ngoại tuyến.'
+        'Không kết nối được máy chủ dịch trực tuyến — đang tách trợ từ và phân tích cấu trúc câu tiếng Nhật ngoại tuyến.'
       );
     }
-  } else {
-    // Vietnamese source -> translates to BOTH EN and JA
-    altLang = 'en';
+  } else if (resolvedLang === 'vi') {
     viNatural = trimmed;
     altText = primaryProxy?.translated || '';
-    secondAltText = secondaryProxy?.translated || '';
-    secondAltReading = secondaryProxy?.targetReading || undefined;
+    altReading = primaryProxy?.targetReading || undefined;
+    if (secondaryCompanion) {
+      secondAltLang = secondaryCompanion;
+      secondAltText = secondaryProxy?.translated || undefined;
+      secondAltReading = secondaryProxy?.targetReading || undefined;
+    }
 
     if (!altText && !secondAltText) {
       grammarNotes.push(
         'Không kết nối được máy chủ dịch trực tuyến — hãy thử một trong các câu mẫu bên trên hoặc kiểm tra kết nối mạng rồi dịch lại.'
       );
     }
+  } else {
+    // Chinese ('zh'), Korean ('ko'), German ('de'), French ('fr') -> Vietnamese + companion language
+    sourceReading =
+      primaryProxy?.sourceReading || secondaryProxy?.sourceReading || undefined;
+    viNatural = primaryProxy?.translated || '';
+    altText = secondaryProxy?.translated || '';
+    altReading = secondaryProxy?.targetReading || undefined;
+
+    if (polyHints.traps[0]) {
+      viLiteral = `Coi chừng bẫy dịch sai: ${polyHints.traps[0].wrongIdea} → Nghĩa đúng: ${polyHints.traps[0].rightMeaning}.`;
+    }
+
+    if (!viNatural) {
+      viNatural =
+        'Đang ở chế độ ngoại tuyến — hãy kiểm tra kết nối mạng và bấm Dịch lại để nhận bản dịch tiếng Việt đầy đủ.';
+    }
   }
 
-  const hasCuratedEnrichment = enMatches.length > 0 || jpMatches.length > 0 || viHints.traps.length > 0;
+  const hasCuratedEnrichment =
+    enMatches.length > 0 ||
+    jpMatches.length > 0 ||
+    viHints.traps.length > 0 ||
+    polyHints.traps.length > 0;
   const provider: TranslationResult['provider'] = !onlineSucceeded
     ? 'offline-curated'
     : hasCuratedEnrichment
@@ -924,6 +1184,7 @@ export async function translateWithNuance(
     altLang,
     altText,
     altReading,
+    secondAltLang,
     secondAltText,
     secondAltReading,
     dictionary,
@@ -937,7 +1198,11 @@ export async function translateWithNuance(
   return result;
 }
 
-export type QuickTargetMode = 'vi' | 'en' | 'ja' | 'vi+alt' | 'en+ja';
+export type QuickTargetMode =
+  | 'vi'
+  | StudyLanguageId
+  | 'vi+alt'
+  | 'en+ja';
 
 export interface QuickSelectionTranslation {
   sourceLang: LangCode;
@@ -1014,8 +1279,14 @@ export async function quickTranslateSelection(
   const allEnMatches = [...contextEnMatches, ...enMatches];
   const allJpMatches = [...contextJpMatches, ...jpMatches];
 
+  const polySelectionHints =
+    resolvedSource !== 'en' && resolvedSource !== 'ja' && resolvedSource !== 'vi'
+      ? analyzePolyglotStructureAndTraps(contextClean || trimmed, resolvedSource)
+      : null;
+
   const traps: TranslationTrap[] = [];
   if (curated?.traps?.length) traps.push(...curated.traps);
+  if (polySelectionHints?.traps?.length) traps.push(...polySelectionHints.traps);
   for (const e of allEnMatches) {
     traps.push({
       title: e.title,
@@ -1035,21 +1306,22 @@ export async function quickTranslateSelection(
   const dedupedTraps = dedupeTraps(traps).slice(0, 2);
 
   // Determine exact proxy calls needed for the chosen target mode
+  const activeStudyTargets = resolvePreferredStudyTargets();
   let primaryTargetLang: LangCode = 'vi';
   let secondaryTargetLang: LangCode | null = null;
 
   if (effectiveTarget === 'vi') {
     primaryTargetLang = 'vi';
-  } else if (effectiveTarget === 'en') {
-    primaryTargetLang = 'en';
-  } else if (effectiveTarget === 'ja') {
-    primaryTargetLang = 'ja';
   } else if (effectiveTarget === 'en+ja') {
-    primaryTargetLang = 'en';
-    secondaryTargetLang = 'ja';
+    primaryTargetLang = activeStudyTargets[0] ?? 'en';
+    secondaryTargetLang = activeStudyTargets[1] ?? (primaryTargetLang === 'en' ? 'ja' : 'en');
   } else if (effectiveTarget === 'vi+alt') {
     primaryTargetLang = 'vi';
-    secondaryTargetLang = resolvedSource === 'ja' ? 'en' : 'ja';
+    secondaryTargetLang =
+      activeStudyTargets.find((l) => l !== resolvedSource) ??
+      (resolvedSource === 'en' ? 'ja' : 'en');
+  } else {
+    primaryTargetLang = effectiveTarget;
   }
 
   const [primaryRes, secondaryRes] = await Promise.all([
@@ -1065,7 +1337,10 @@ export async function quickTranslateSelection(
 
   // Build primary output text
   let primaryText = primaryRes?.translated || '';
-  let primaryReading = primaryTargetLang === 'ja' ? primaryRes?.targetReading || undefined : undefined;
+  let primaryReading =
+    primaryTargetLang === 'ja' || primaryTargetLang === 'zh' || primaryTargetLang === 'ko'
+      ? primaryRes?.targetReading || undefined
+      : undefined;
   let sourceReading =
     curated?.sourceReading ||
     primaryRes?.sourceReading ||
@@ -1126,7 +1401,9 @@ export async function quickTranslateSelection(
 
   let secondaryText = secondaryRes?.translated || undefined;
   let secondaryReading =
-    secondaryTargetLang === 'ja' ? secondaryRes?.targetReading || undefined : undefined;
+    secondaryTargetLang === 'ja' || secondaryTargetLang === 'zh' || secondaryTargetLang === 'ko'
+      ? secondaryRes?.targetReading || undefined
+      : undefined;
 
   if (secondaryTargetLang === 'ja' && !secondaryText) {
     if (curated && resolvedSource === 'en') {

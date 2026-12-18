@@ -1,1189 +1,802 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  ArrowLeftRight,
+  AudioLines,
   BookOpen,
-  CheckCircle2,
+  ChevronRight,
   Compass,
   Flame,
+  Globe2,
   Languages,
-  Laptop,
   Layers,
+  Map as MapIcon,
+  Monitor,
   Moon,
-  Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
   Sun,
+  X,
 } from 'lucide-react';
-import { DashboardView } from './components/DashboardView';
+import { useRoute, type Route, type ScriptTab } from './app/router';
+import { useAuth } from './app/auth';
+import { useProgress } from './app/progress';
 import {
-  SelectionTranslator,
-  TARGET_MODE_OPTIONS,
-  type SelectionTriggerMode,
-} from './components/SelectionTranslator';
+  isLanguageActive,
+  toggleRomaji,
+  toggleSidebar,
+  toggleTheme,
+  updatePreferences,
+  usePreferences,
+} from './app/preferences';
+import { dueCount, useCards } from './app/cards';
+import { overall } from './app/plan';
+import { findScopedLessonById, useScopedLessons } from './course/customPacks';
 import {
-  checkD1Status,
-  mergeLearningStates,
-  pullStateFromD1,
-  pushStateToD1,
-  type D1StatusInfo,
-} from './lib/d1Sync';
-import type { QuickTargetMode } from './lib/translator';
+  LANGUAGE_BY_ID,
+  formatActiveLanguagesLabel,
+} from './course/languages';
+import type { StudyLanguageId } from './course/types';
+import { TodayPage } from './pages/Today';
+import { RoadmapPage } from './pages/Roadmap';
+import { LessonPage } from './pages/Lesson';
+import { ScriptsPage } from './pages/Scripts';
+import { TranslatePage } from './pages/Translate';
+import { ReviewPage } from './pages/Review';
+import { WelcomeHomePage } from './pages/WelcomeHome';
+import {
+  AccountAvatar,
+  AuthDialog,
+  GoogleGIcon,
+  openAuthDialog,
+} from './ui/AuthDialog';
+import { BrandMark } from './ui/BrandMark';
+import {
+  LanguageSwitcherModal,
+  openLanguageSwitcher,
+} from './ui/LanguageSwitcherModal';
+import {
+  QuickLookupModal,
+  openQuickLookup,
+  toggleQuickLookup,
+} from './ui/QuickLookupModal';
+import { SelectionTranslate } from './ui/SelectionTranslate';
+import {
+  StudyNotebookDrawer,
+  openStudyNotebook,
+} from './ui/StudyNotebookDrawer';
 
-const AuthModal = lazy(() =>
-  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
-);
-
-function GoogleGIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        fill="#4285F4"
-        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-      />
-    </svg>
-  );
-}
-
-function readLocalProfileFallback(): AuthUser | null {
-  try {
-    const raw = localStorage.getItem('coti.local.user.v1');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AuthUser>;
-    if (parsed.id && parsed.name && parsed.provider === 'local') {
-      return {
-        id: parsed.id,
-        name: parsed.name,
-        email: parsed.email || 'Hồ sơ cục bộ trên máy này',
-        provider: 'local',
-        signedInAt: parsed.signedInAt || Date.now(),
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function hasSavedFirebaseConfig(): boolean {
-  const envOk = Boolean(
-    (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim() &&
-      (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() &&
-      (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim()
-  );
-  if (envOk) return true;
-  try {
-    return Boolean(localStorage.getItem('coti.firebase.config.v1'));
-  } catch {
-    return false;
-  }
-}
-
-const TranslatorView = lazy(() =>
-  import('./components/TranslatorView').then((m) => ({ default: m.TranslatorView }))
-);
-const EnglishRootsView = lazy(() =>
-  import('./components/EnglishRootsView').then((m) => ({ default: m.EnglishRootsView }))
-);
-const JapaneseZeroView = lazy(() =>
-  import('./components/JapaneseZeroView').then((m) => ({ default: m.JapaneseZeroView }))
-);
-const BilingualBridgeView = lazy(() =>
-  import('./components/BilingualBridgeView').then((m) => ({ default: m.BilingualBridgeView }))
-);
-const FlashcardsView = lazy(() =>
-  import('./components/FlashcardsView').then((m) => ({ default: m.FlashcardsView }))
-);
 const DesktopAppView = lazy(() =>
   import('./components/DesktopAppView').then((m) => ({ default: m.DesktopAppView }))
 );
-import {
-  createSrsCard,
-  getDueCards,
-  loadCards,
-  loadOrMergeAccountData,
-  loadProgress,
-  reviewCard,
-  saveCards,
-  saveProgress,
-} from './lib/srs';
-import type {
-  AuthUser,
-  LangCode,
-  LearnerProgress,
-  NavSection,
-  NewFlashcardInput,
-  SrsCard,
-} from './types/learning';
 
-const THEME_KEY = 'kotobridge.theme.v1';
-const QUICK_TRANSLATE_KEY = 'kotobridge.quicktranslate.v1';
+type NavId = 'today' | 'roadmap' | 'scripts' | 'translate' | 'review';
 
-interface QuickTranslatePrefs {
-  enabled: boolean;
-  sourceLang: LangCode | 'auto';
-  targetMode: QuickTargetMode;
-  triggerMode: SelectionTriggerMode;
-}
-
-function loadQuickTranslatePrefs(): QuickTranslatePrefs {
-  const fallback: QuickTranslatePrefs = {
-    enabled: true,
-    sourceLang: 'auto',
-    targetMode: 'vi',
-    triggerMode: 'instant',
-  };
-  try {
-    const raw = localStorage.getItem(QUICK_TRANSLATE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<QuickTranslatePrefs>;
-    return {
-      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
-      sourceLang:
-        parsed.sourceLang === 'auto' ||
-        parsed.sourceLang === 'en' ||
-        parsed.sourceLang === 'ja' ||
-        parsed.sourceLang === 'vi'
-          ? parsed.sourceLang
-          : 'auto',
-      targetMode:
-        parsed.targetMode === 'vi' ||
-        parsed.targetMode === 'en' ||
-        parsed.targetMode === 'ja' ||
-        parsed.targetMode === 'vi+alt' ||
-        parsed.targetMode === 'en+ja'
-          ? parsed.targetMode
-          : 'vi',
-      triggerMode:
-        parsed.triggerMode === 'instant' || parsed.triggerMode === 'button'
-          ? parsed.triggerMode
-          : 'instant',
-    };
-  } catch {
-    return fallback;
+function scriptsNavLabel(langs: readonly StudyLanguageId[]): string {
+  if (langs.length === 1) {
+    switch (langs[0]) {
+      case 'en':
+        return '44 Âm IPA Tiếng Anh';
+      case 'ja':
+        return 'Bảng chữ Kana Nhật';
+      case 'zh':
+        return 'Pinyin & 4 Thanh điệu';
+      case 'ko':
+        return 'Bảng chữ Hangul';
+      case 'de':
+        return 'Âm Đức & Umlaut';
+      case 'fr':
+        return 'Âm mũi & Nối âm Pháp';
+    }
   }
-}
-
-interface NavItem {
-  id: NavSection;
-  label: string;
-  shortLabel: string;
-  hint: string;
-  shortcut: string;
-  icon: typeof Compass;
-  accent?: 'indigo' | 'jade';
-}
-
-const NAV_ITEMS: NavItem[] = [
-  {
-    id: 'dashboard',
-    label: 'Lộ trình hôm nay',
-    shortLabel: 'Lộ trình',
-    hint: 'Tổng quan & mục tiêu 15 phút',
-    shortcut: '1',
-    icon: Compass,
-  },
-  {
-    id: 'translator',
-    label: 'Dịch sát nghĩa',
-    shortLabel: 'Dịch',
-    hint: 'Anh · Nhật · Việt chuẩn ngữ cảnh',
-    shortcut: '2',
-    icon: Languages,
-  },
-  {
-    id: 'english',
-    label: 'Gốc Tiếng Anh',
-    shortLabel: 'Anh',
-    hint: '44 IPA, ngữ pháp & 20 bẫy đọc',
-    shortcut: '3',
-    icon: BookOpen,
-    accent: 'indigo',
-  },
-  {
-    id: 'japanese',
-    label: 'Tiếng Nhật số 0',
-    shortLabel: 'Nhật',
-    hint: 'Kana, tập viết, SOV & Kanji',
-    shortcut: '4',
-    icon: Sparkles,
-    accent: 'jade',
-  },
-  {
-    id: 'bridge',
-    label: 'Cầu Song ngữ',
-    shortLabel: 'Cầu nối',
-    hint: 'Nghe · Nói · Đọc · Viết SVO↔SOV',
-    shortcut: '5',
-    icon: ArrowLeftRight,
-  },
-  {
-    id: 'flashcards',
-    label: 'Ôn tập SRS',
-    shortLabel: 'SRS',
-    hint: 'Nhắc lại ngắt quãng SM-2',
-    shortcut: '6',
-    icon: Layers,
-  },
-];
-
-function loadInitialTheme(): 'light' | 'dark' {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    if (stored === 'dark' || stored === 'light') return stored;
-  } catch {
-    // ignore storage read error
+  if (langs.length === 2 && langs.includes('en') && langs.includes('ja')) {
+    return 'Âm IPA & Chữ Kana';
   }
-  return 'light';
+  return 'Bảng Âm & Chữ viết';
+}
+
+function buildScriptsSubnav(
+  langs: readonly StudyLanguageId[]
+): { tab: ScriptTab; label: string; href: string }[] {
+  const items: { tab: ScriptTab; label: string; href: string }[] = [];
+  for (const id of langs) {
+    if (id === 'en') {
+      items.push({ tab: 'en', label: '44 Âm IPA Tiếng Anh', href: '#/am-va-chu/en' });
+    } else if (id === 'ja') {
+      items.push(
+        { tab: 'hiragana', label: '46 Chữ Hiragana số 0', href: '#/am-va-chu/hiragana' },
+        { tab: 'katakana', label: '46 Chữ Katakana', href: '#/am-va-chu/katakana' }
+      );
+    } else if (id === 'zh') {
+      items.push({ tab: 'zh', label: 'Pinyin & 4 Thanh điệu', href: '#/am-va-chu/zh' });
+    } else if (id === 'ko') {
+      items.push({ tab: 'ko', label: 'Hangul & Batchim Hàn', href: '#/am-va-chu/ko' });
+    } else if (id === 'de') {
+      items.push({ tab: 'de', label: 'Âm Umlaut & Vần Đức', href: '#/am-va-chu/de' });
+    } else if (id === 'fr') {
+      items.push({ tab: 'fr', label: 'Âm mũi & Liaison Pháp', href: '#/am-va-chu/fr' });
+    }
+  }
+  return items;
+}
+
+function activeNav(route: Route): NavId {
+  if (route.name === 'lesson' || route.name === 'desktop') return 'roadmap';
+  if (route.name === 'welcome') return 'today';
+  return route.name;
+}
+
+function titleFor(route: Route, scriptsLabel: string) {
+  switch (route.name) {
+    case 'welcome':
+      return 'Giới thiệu & Lộ trình người mới';
+    case 'lesson':
+      return findScopedLessonById(route.id)?.title ?? 'Bài học';
+    case 'roadmap':
+      return 'Lộ trình học từ gốc';
+    case 'scripts':
+      return scriptsLabel;
+    case 'translate':
+      return 'Dịch chuẩn sát nghĩa';
+    case 'review':
+      return 'Ôn tập thẻ SM-2';
+    case 'desktop':
+      return 'Ứng dụng máy tính';
+    default:
+      return 'Bàn học hôm nay';
+  }
 }
 
 export default function App() {
-  const [section, setSection] = useState<NavSection>('dashboard');
-  const [translatorQuery, setTranslatorQuery] = useState<string>('');
-  const [translatorNonce, setTranslatorNonce] = useState<number>(0);
+  const route = useRoute();
+  const auth = useAuth();
+  const lessons = useScopedLessons();
+  const progress = useProgress();
+  const prefs = usePreferences();
+  const due = dueCount(useCards());
+  const ov = overall(progress, lessons);
+  const mainRef = useRef<HTMLElement>(null);
+  const reduceMotion = useReducedMotion();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const current = activeNav(route);
+  const pageTitleText = titleFor(route, scriptsNavLabel(prefs.activeLanguages));
 
-  const [authUser, setAuthUser] = useState<AuthUser | null>(() => readLocalProfileFallback());
-  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
-  const [fbConfigNonce, setFbConfigNonce] = useState<number>(0);
-
-  const [d1Status, setD1Status] = useState<D1StatusInfo>({
-    d1Bound: false,
-    projectIdPinned: false,
-    reachable: false,
-  });
-  const [syncState, setSyncState] = useState<
-    'idle' | 'syncing' | 'synced' | 'local-only' | 'error'
-  >('idle');
-  const [lastSyncAt, setLastSyncAt] = useState<number | undefined>(undefined);
-  const [syncError, setSyncError] = useState<string>('');
-  const hydratedUidRef = useRef<string | null>(null);
-  const syncDebounceRef = useRef<number | null>(null);
-
-  const [cards, setCards] = useState<SrsCard[]>(() =>
-    loadCards(readLocalProfileFallback()?.id)
+  const jaActive = isLanguageActive(prefs, 'ja');
+  const activeModeLabel = formatActiveLanguagesLabel(
+    prefs.activeLanguages,
+    prefs.studyMode
   );
-  const [progress, setProgress] = useState<LearnerProgress>(() =>
-    loadProgress(readLocalProfileFallback()?.id)
-  );
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => loadInitialTheme());
-  const [quickPrefs, setQuickPrefs] = useState<QuickTranslatePrefs>(() =>
-    loadQuickTranslatePrefs()
-  );
+  const dynamicScriptsLabel = scriptsNavLabel(prefs.activeLanguages);
+  const scriptsSubnav = buildScriptsSubnav(prefs.activeLanguages);
+  const defaultScriptTab: ScriptTab = scriptsSubnav[0]?.tab ?? 'en';
+
+  const compactLangCodes = prefs.activeLanguages
+    .slice(0, 2)
+    .map((id) => LANGUAGE_BY_ID[id].badgeCode)
+    .join('+');
+  void compactLangCodes;
+
+  const learnNav = [
+    { id: 'today' as const, href: '#/', label: 'Bàn học hôm nay', short: 'Hôm nay', Icon: Compass },
+    { id: 'roadmap' as const, href: '#/lo-trinh', label: 'Lộ trình 5 chặng', short: 'Lộ trình', Icon: MapIcon },
+    { id: 'scripts' as const, href: '#/am-va-chu', label: dynamicScriptsLabel, short: 'Âm & Chữ', Icon: AudioLines },
+  ] as const;
+
+  const toolNav = [
+    { id: 'translate' as const, href: '#/dich', label: 'Dịch sát nghĩa', short: 'Dịch', Icon: Languages },
+    { id: 'review' as const, href: '#/on-tap', label: 'Ôn tập thẻ SM-2', short: 'Ôn tập', Icon: Layers },
+  ] as const;
+
+  const allNav = [...learnNav, ...toolNav] as const;
+
+  const routeKey =
+    route.name === 'lesson'
+      ? `lesson:${route.id}`
+      : route.name === 'scripts'
+        ? `scripts:${route.tab ?? defaultScriptTab}`
+        : route.name;
+
+  const showWelcome =
+    route.name === 'welcome' ||
+    (route.name === 'today' && !auth.user && !auth.guestWorkspace);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(QUICK_TRANSLATE_KEY, JSON.stringify(quickPrefs));
-    } catch {
-      // ignore storage errors
-    }
-  }, [quickPrefs]);
-
-  const [toast, setToast] = useState<{ message: string; visible: boolean }>({
-    message: '',
-    visible: false,
-  });
-  const toastTimerRef = useRef<number | null>(null);
-
-  const showToast = useCallback((message: string) => {
-    setToast({ message, visible: true });
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast((prev) => ({ ...prev, visible: false }));
-    }, 2600);
-  }, []);
+    document.title = `${
+      showWelcome ? 'Giới thiệu và Lộ trình người mới' : titleFor(route, dynamicScriptsLabel)
+    } - Coti Haha`;
+    setMobileMenuOpen(false);
+    if (route.name !== 'lesson') window.scrollTo({ top: 0 });
+  }, [routeKey, dynamicScriptsLabel, showWelcome]);
 
   useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // ignore storage errors
-    }
-  }, [theme]);
-
-  useEffect(() => {
-    saveCards(cards, authUser?.id);
-  }, [cards, authUser?.id]);
-
-  useEffect(() => {
-    saveProgress(progress, authUser?.id);
-  }, [progress, authUser?.id]);
-
-  // Check Cloudflare D1 availability once on mount
-  useEffect(() => {
-    void checkD1Status().then((status) => {
-      setD1Status(status);
-      if (!status.d1Bound) setSyncState('local-only');
-    });
-  }, []);
-
-  // Hydrate & merge state from Cloudflare D1 after Firebase sign-in
-  const hydrateFromD1 = useCallback(
-    async (signedUser: AuthUser, localCards: SrsCard[], localProgress: LearnerProgress) => {
-      if (signedUser.provider === 'local') return;
-      setSyncState('syncing');
-      setSyncError('');
-      try {
-        const { getCurrentFirebaseIdToken } = await import('./lib/firebaseAuth');
-        const idToken = await getCurrentFirebaseIdToken();
-        if (!idToken) {
-          setSyncState('idle');
-          return;
-        }
-        const pulled = await pullStateFromD1(idToken);
-        if (!pulled.d1Bound) {
-          setD1Status((prev) => ({ ...prev, d1Bound: false }));
-          setSyncState('local-only');
-          hydratedUidRef.current = signedUser.id;
-          return;
-        }
-        setD1Status((prev) => ({ ...prev, d1Bound: true, reachable: true }));
-
-        if (pulled.exists && pulled.cards && pulled.progress) {
-          const merged = mergeLearningStates(
-            { cards: localCards, progress: localProgress },
-            { cards: pulled.cards, progress: pulled.progress }
-          );
-          setCards(merged.cards);
-          setProgress(merged.progress);
-          saveCards(merged.cards, signedUser.id);
-          saveProgress(merged.progress, signedUser.id);
-
-          const pushed = await pushStateToD1(idToken, merged.cards, merged.progress);
-          setLastSyncAt(pushed.updatedAt ?? pulled.updatedAt ?? Date.now());
-        } else {
-          const pushed = await pushStateToD1(idToken, localCards, localProgress);
-          setLastSyncAt(pushed.updatedAt ?? Date.now());
-        }
-
-        hydratedUidRef.current = signedUser.id;
-        setSyncState('synced');
-      } catch (err) {
-        hydratedUidRef.current = signedUser.id;
-        setSyncState('error');
-        setSyncError(err instanceof Error ? err.message : 'Đồng bộ Cloudflare D1 thất bại.');
-      }
-    },
-    []
-  );
-
-  // Subscribe to Firebase Auth session (lazy-loaded only when Firebase config exists)
-  useEffect(() => {
-    if (!hasSavedFirebaseConfig()) return;
-    let active = true;
-    let unsub: (() => void) | null = null;
-
-    void import('./lib/firebaseAuth').then(({ subscribeFirebaseAuth }) => {
-      if (!active) return;
-      unsub = subscribeFirebaseAuth((fbUser) => {
-        if (!active) return;
-        if (fbUser) {
-          const loaded = loadOrMergeAccountData(fbUser.id);
-          setAuthUser(fbUser);
-          setCards(loaded.cards);
-          setProgress(loaded.progress);
-          void hydrateFromD1(fbUser, loaded.cards, loaded.progress);
-        } else {
-          hydratedUidRef.current = null;
-          const localFallback = readLocalProfileFallback();
-          setAuthUser(localFallback);
-          setCards(loadCards(localFallback?.id));
-          setProgress(loadProgress(localFallback?.id));
-          setSyncState('idle');
-        }
-      });
-    });
-
-    return () => {
-      active = false;
-      unsub?.();
-    };
-  }, [fbConfigNonce, hydrateFromD1]);
-
-  // Debounced auto-sync to Cloudflare D1 whenever cards or progress change
-  useEffect(() => {
-    if (!authUser || authUser.provider === 'local') return;
-    if (!d1Status.d1Bound) return;
-    if (hydratedUidRef.current !== authUser.id) return;
-
-    if (syncDebounceRef.current !== null) {
-      window.clearTimeout(syncDebounceRef.current);
-    }
-    syncDebounceRef.current = window.setTimeout(() => {
-      void (async () => {
-        setSyncState('syncing');
-        setSyncError('');
-        try {
-          const { getCurrentFirebaseIdToken } = await import('./lib/firebaseAuth');
-          const token = await getCurrentFirebaseIdToken();
-          if (!token) return;
-          const res = await pushStateToD1(token, cards, progress);
-          if (res.ok) {
-            setLastSyncAt(res.updatedAt ?? Date.now());
-            setSyncState('synced');
-          } else if (!res.d1Bound) {
-            setSyncState('local-only');
-          }
-        } catch (err) {
-          setSyncState('error');
-          setSyncError(err instanceof Error ? err.message : 'Lỗi tự đồng bộ D1.');
-        }
-      })();
-    }, 1800);
-
-    return () => {
-      if (syncDebounceRef.current !== null) {
-        window.clearTimeout(syncDebounceRef.current);
-      }
-    };
-  }, [cards, progress, authUser, d1Status.d1Bound]);
-
-  const handleLocalProfileSignIn = useCallback(
-    (localUser: AuthUser) => {
-      try {
-        localStorage.setItem('coti.local.user.v1', JSON.stringify(localUser));
-      } catch {
-        // ignore storage errors
-      }
-      const loaded = loadOrMergeAccountData(localUser.id);
-      setAuthUser(localUser);
-      setCards(loaded.cards);
-      setProgress(loaded.progress);
-      showToast(`Đã tạo hồ sơ cục bộ ${localUser.name}.`);
-    },
-    [showToast]
-  );
-
-  const handleSignOut = useCallback(() => {
-    hydratedUidRef.current = null;
-    try {
-      localStorage.removeItem('coti.local.user.v1');
-    } catch {
-      // ignore storage errors
-    }
-    if (authUser && authUser.provider !== 'local') {
-      void import('./lib/firebaseAuth').then(({ signOutFirebase }) => signOutFirebase());
-    }
-    setAuthUser(null);
-    setCards(loadCards(null));
-    setProgress(loadProgress(null));
-    setLastSyncAt(undefined);
-    setSyncState('idle');
-    showToast('Đã đăng xuất. Dữ liệu tài khoản của bạn vẫn được giữ an toàn.');
-  }, [authUser, showToast]);
-
-  const handleManualSyncNow = useCallback(() => {
-    if (!authUser || authUser.provider === 'local') return;
-    void hydrateFromD1(authUser, cards, progress).then(() => {
-      showToast('Đã đồng bộ thẻ SRS & tiến độ với Cloudflare D1.');
-    });
-  }, [authUser, cards, progress, hydrateFromD1, showToast]);
-
-  // Passive daily study minute counter while tab is visible
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        setProgress((prev) => ({
-          ...prev,
-          dailyMinutes: Math.min(240, prev.dailyMinutes + 1),
-        }));
-      }
-    }, 60_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  // Zero-delay keyboard navigation: Alt+1..6
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        toggleQuickLookup();
         return;
       }
-      if (e.key === '7') {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
         e.preventDefault();
-        setSection('desktop');
-        window.scrollTo({ top: 0 });
+        if (window.matchMedia('(max-width: 960px)').matches) {
+          setMobileMenuOpen((v) => !v);
+        } else {
+          toggleSidebar();
+        }
         return;
       }
-      const match = NAV_ITEMS.find((item) => item.shortcut === e.key);
-      if (match) {
+      if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return;
+      }
+      if (jaActive && e.altKey && (e.key === 'r' || e.key === 'R')) {
         e.preventDefault();
-        setSection(match.id);
-        window.scrollTo({ top: 0 });
+        toggleRomaji();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [jaActive, mobileMenuOpen]);
 
-  const dueCount = useMemo(() => getDueCards(cards).length, [cards]);
+  if (showWelcome) {
+    return (
+      <>
+        <WelcomeHomePage />
+        <LanguageSwitcherModal />
+        <AuthDialog />
+        <StudyNotebookDrawer />
+        <QuickLookupModal />
+        <SelectionTranslate />
+      </>
+    );
+  }
 
-  const savedFronts = useMemo(() => {
-    const set = new Set<string>();
-    for (const c of cards) {
-      const trimmed = c.front.trim();
-      set.add(trimmed);
-      set.add(trimmed.toLowerCase());
-    }
-    return set;
-  }, [cards]);
+  if (route.name === 'lesson') {
+    return (
+      <>
+        <LessonPage id={route.id} />
+        <LanguageSwitcherModal />
+        <AuthDialog />
+        <StudyNotebookDrawer />
+        <QuickLookupModal />
+        <SelectionTranslate />
+      </>
+    );
+  }
 
-  const handleNavigate = useCallback((next: NavSection) => {
-    setSection(next);
-    window.scrollTo({ top: 0 });
-  }, []);
+  const sidebarCollapsed = prefs.sidebarCollapsed;
+  const closeDrawer = () => setMobileMenuOpen(false);
 
-  const handleOpenTranslator = useCallback((query: string) => {
-    const trimmed = query.trim();
-    setTranslatorQuery(trimmed);
-    setTranslatorNonce((n) => n + 1);
-    setSection('translator');
-    window.scrollTo({ top: 0 });
-  }, []);
-
-  const handleSaveFlashcard = useCallback(
-    (input: NewFlashcardInput) => {
-      const normalized = input.front.trim().toLowerCase();
-      setCards((prev) => {
-        const exists = prev.some((c) => c.front.trim().toLowerCase() === normalized);
-        if (exists) {
-          showToast('Thẻ này đã có trong bộ ôn SRS của bạn.');
-          return prev;
-        }
-        const created = createSrsCard({ ...input, front: input.front.trim() });
-        showToast('Đã lưu vào bộ thẻ ôn SRS.');
-        return [created, ...prev];
-      });
-    },
-    [showToast]
-  );
-
-  const handleReviewCard = useCallback((cardId: string, quality: 0 | 2 | 3 | 5) => {
-    setCards((prev) => prev.map((c) => (c.id === cardId ? reviewCard(c, quality) : c)));
-    setProgress((prev) => ({
-      ...prev,
-      totalReviews: prev.totalReviews + 1,
-    }));
-  }, []);
-
-  const handleDeleteCard = useCallback(
-    (cardId: string) => {
-      setCards((prev) => prev.filter((c) => c.id !== cardId));
-      showToast('Đã xóa thẻ khỏi bộ ôn.');
-    },
-    [showToast]
-  );
-
-  const handleImportCards = useCallback(
-    (imported: SrsCard[]) => {
-      setCards(imported);
-      showToast(`Đã khôi phục ${imported.length} thẻ SRS.`);
-    },
-    [showToast]
-  );
-
-  const handleToggleEnLesson = useCallback(
-    (lessonId: string) => {
-      setProgress((prev) => {
-        const has = prev.completedEnLessons.includes(lessonId);
-        const next = has
-          ? prev.completedEnLessons.filter((id) => id !== lessonId)
-          : [...prev.completedEnLessons, lessonId];
-        if (!has) showToast('Đã đánh dấu hoàn thành bài gốc Tiếng Anh.');
-        return { ...prev, completedEnLessons: next };
-      });
-    },
-    [showToast]
-  );
-
-  const handleToggleTrap = useCallback(
-    (trapId: string) => {
-      setProgress((prev) => {
-        const has = prev.completedTraps.includes(trapId);
-        const next = has
-          ? prev.completedTraps.filter((id) => id !== trapId)
-          : [...prev.completedTraps, trapId];
-        if (!has) showToast('Đã ghi nhận bạn đã nắm rõ bẫy đọc hiểu này.');
-        return { ...prev, completedTraps: next };
-      });
-    },
-    [showToast]
-  );
-
-  const handleToggleMasteredKana = useCallback((kanaChar: string) => {
-    setProgress((prev) => {
-      const has = prev.masteredKana.includes(kanaChar);
-      const next = has
-        ? prev.masteredKana.filter((ch) => ch !== kanaChar)
-        : [...prev.masteredKana, kanaChar];
-      return { ...prev, masteredKana: next };
-    });
-  }, []);
-
-  const handleToggleJpLesson = useCallback(
-    (lessonId: string) => {
-      setProgress((prev) => {
-        const has = prev.completedJpLessons.includes(lessonId);
-        const next = has
-          ? prev.completedJpLessons.filter((id) => id !== lessonId)
-          : [...prev.completedJpLessons, lessonId];
-        if (!has) showToast('Đã đánh dấu hoàn thành bài Tiếng Nhật.');
-        return { ...prev, completedJpLessons: next };
-      });
-    },
-    [showToast]
-  );
-
-  const activeNavLabel =
-    section === 'desktop'
-      ? 'Tải App Windows'
-      : (NAV_ITEMS.find((item) => item.id === section)?.label ?? NAV_ITEMS[0].label);
+  const renderSidebarLink = (item: (typeof allNav)[number], badge?: React.ReactNode) => {
+    const isActive = current === item.id;
+    return (
+      <a
+        key={item.id}
+        href={item.href}
+        className="rail-link"
+        data-active={isActive}
+        aria-current={isActive ? 'page' : undefined}
+        onClick={closeDrawer}
+      >
+        {isActive && (
+          <motion.span
+            layoutId="rail-active-bg"
+            className="rail-link__active-bg"
+            transition={
+              reduceMotion
+                ? { duration: 0 }
+                : { type: 'spring', bounce: 0.1, duration: 0.32 }
+            }
+          />
+        )}
+        <span className="rail-link__inner">
+          <item.Icon className="rail-link__icon" aria-hidden />
+          <span className="rail-link__label">{item.label}</span>
+          {badge}
+        </span>
+      </a>
+    );
+  };
 
   return (
-    <div className="min-h-dvh flex flex-col lg:flex-row bg-[var(--paper-canvas)] text-[var(--ink-primary)]">
-      {/* Desktop Left Navigation Rail — same canvas surface, subtle hairline separation */}
-      <aside
-        aria-label="Điều hướng chính"
-        className="hidden lg:flex lg:flex-col lg:w-[252px] lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh border-r border-[var(--rule-subtle)] px-4 py-5 justify-between select-none"
+    <div
+      className="workspace"
+      data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
+      data-mobile-menu={mobileMenuOpen ? 'open' : 'closed'}
+    >
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
       >
-        <div className="space-y-6">
-          {/* Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => handleNavigate('dashboard')}
-            className="kb-press w-full flex items-center gap-3 px-2 py-1.5 rounded-[var(--radius-control)] text-left cursor-pointer hover:bg-[var(--paper-hover)]"
-          >
-            <svg
-              viewBox="0 0 32 32"
-              className="w-8 h-8 shrink-0"
-              aria-hidden="true"
-            >
-              <rect width="32" height="32" rx="8" fill="#1E3A8A" />
-              <path
-                d="M7.5 21.5C11 14 21 14 24.5 21.5"
-                stroke="#FFFFFF"
-                strokeWidth="2.3"
-                fill="none"
-                strokeLinecap="round"
-              />
-              <circle cx="11" cy="11.5" r="2.2" fill="#93C5FD" />
-              <circle cx="21" cy="11.5" r="2.2" fill="#5EEAD4" />
-            </svg>
-            <div className="min-w-0">
-              <div className="text-[15px] font-semibold leading-tight tracking-tight text-[var(--ink-primary)]">
-                Coti Haha
-              </div>
-              <div className="text-[11px] text-[var(--ink-tertiary)] truncate mt-0.5">
-                Anh · Nhật · Việt từ gốc
-              </div>
-            </div>
-          </button>
+        Bỏ qua tới nội dung chính
+      </a>
 
-          {/* Primary Nav */}
-          <nav className="space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = section === item.id;
-              const activeIconColor =
-                item.accent === 'jade'
-                  ? 'text-[var(--jp-jade)]'
-                  : 'text-[var(--indigo-seal)]';
+      {/* Backdrop for Mobile/Tablet slide-over sidebar drawer */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <motion.div
+            className="rail-backdrop"
+            aria-hidden="true"
+            initial={reduceMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={reduceMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={closeDrawer}
+          />
+        )}
+      </AnimatePresence>
 
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleNavigate(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`kb-press w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left cursor-pointer ${
-                    isActive
-                      ? 'bg-[var(--paper-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-card)]'
-                      : 'text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  <Icon
-                    className={`w-[18px] h-[18px] shrink-0 ${
-                      isActive ? activeIconColor : 'text-[var(--ink-tertiary)]'
-                    }`}
-                    strokeWidth={1.85}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] font-medium leading-snug truncate">
-                      {item.label}
-                    </div>
-                    <div className="text-[11px] text-[var(--ink-muted)] truncate">
-                      {item.hint}
-                    </div>
-                  </div>
-                  {item.id === 'flashcards' && dueCount > 0 ? (
-                    <span className="tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--indigo-soft)] text-[var(--indigo-seal)] border border-[var(--indigo-border)]">
-                      {dueCount}
-                    </span>
-                  ) : (
-                    <span className="hidden xl:inline-block text-[11px] font-ipa text-[var(--ink-muted)]">
-                      Alt+{item.shortcut}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+      {/* Collapsible Sidebar Rail (Desktop sticky toggleable + Mobile/Tablet slide-over drawer) */}
+      <aside
+        id="app-sidebar"
+        className="rail"
+        aria-label="Thanh điều hướng và cài đặt học tập"
+        data-open={mobileMenuOpen ? 'true' : 'false'}
+      >
+        <div className="rail__top">
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div className="rail__brand-row">
+              <a className="brand" href="#/" aria-label="Coti Haha: Bàn học hôm nay" onClick={closeDrawer}>
+                <BrandMark />
+                <span className="brand__text">
+                  <span className="brand__name">Coti Haha</span>
+                  <span className="brand__tag">{activeModeLabel}</span>
+                </span>
+              </a>
 
-            <div className="pt-2 mt-2 border-t border-[var(--rule-subtle)]">
               <button
                 type="button"
-                onClick={() => handleNavigate('desktop')}
-                aria-current={section === 'desktop' ? 'page' : undefined}
-                className={`kb-press w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left cursor-pointer ${
-                  section === 'desktop'
-                    ? 'bg-[var(--paper-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-card)]'
-                    : 'text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)]'
-                }`}
+                className="icon-btn icon-btn--sm rail-collapse-btn rail-collapse-btn--desktop"
+                onClick={toggleSidebar}
+                aria-label="Thu gọn thanh bên"
+                aria-expanded={!sidebarCollapsed}
+                aria-controls="app-sidebar"
+                title="Thu gọn thanh bên (Ctrl+B)"
               >
-                <Laptop
-                  className={`w-[18px] h-[18px] shrink-0 ${
-                    section === 'desktop'
-                      ? 'text-[var(--indigo-seal)]'
-                      : 'text-[var(--ink-tertiary)]'
-                  }`}
-                  strokeWidth={1.85}
+                <PanelLeftClose aria-hidden width={16} height={16} />
+              </button>
+
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm rail-collapse-btn rail-collapse-btn--mobile"
+                onClick={closeDrawer}
+                aria-label="Đóng thanh bên"
+                title="Đóng menu"
+              >
+                <X aria-hidden width={16} height={16} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="rail-lang-btn"
+              onClick={openLanguageSwitcher}
+              aria-label={`Chế độ học hiện tại: ${activeModeLabel}. Bấm để đổi chế độ hoặc ngôn ngữ`}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                <Globe2
+                  aria-hidden
+                  width={17}
+                  height={17}
+                  style={{ color: 'var(--cobalt)', flexShrink: 0 }}
                 />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium leading-snug truncate">
-                    App Windows (OCR)
-                  </div>
-                  <div className="text-[11px] text-[var(--ink-muted)] truncate">
-                    LingoLens · Dịch màn hình
-                  </div>
-                </div>
-                <span className="hidden xl:inline-block text-[11px] font-ipa text-[var(--ink-muted)]">
-                  Alt+7
+                <span className="rail-lang-btn__text">
+                  <span className="rail-lang-btn__eyebrow">Chế độ học & Ngôn ngữ</span>
+                  <span className="rail-lang-btn__value">{activeModeLabel}</span>
+                </span>
+              </span>
+              <ChevronRight
+                aria-hidden
+                width={15}
+                height={15}
+                style={{ color: 'var(--ink-3)', flexShrink: 0 }}
+              />
+            </button>
+          </div>
+
+          <div className="rail__group">
+            <div className="rail__heading">Lộ trình học từ gốc</div>
+            <nav className="rail__nav" aria-label="Lộ trình học">
+              {renderSidebarLink(learnNav[0])}
+              {renderSidebarLink(
+                learnNav[1],
+                <span className="rail-count">
+                  {ov.done}/{ov.total}
+                </span>
+              )}
+              {renderSidebarLink(learnNav[2])}
+            </nav>
+
+            {route.name === 'scripts' && scriptsSubnav.length > 0 && (
+              <div className="rail__subnav" aria-label="Bảng âm và chữ chi tiết">
+                {scriptsSubnav.map((sub) => (
+                  <a
+                    key={sub.tab}
+                    href={sub.href}
+                    data-active={(route.tab ?? defaultScriptTab) === sub.tab}
+                  >
+                    {sub.label}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rail__group">
+            <div className="rail__heading">Công cụ thực chiến</div>
+            <nav className="rail__nav" aria-label="Công cụ dịch và ôn tập">
+              {renderSidebarLink(toolNav[0])}
+              {renderSidebarLink(
+                toolNav[1],
+                <span className={due > 0 ? 'rail-count rail-count--due' : 'rail-count'}>
+                  {due}
+                </span>
+              )}
+              <button
+                type="button"
+                className="rail-link rail-tool-btn"
+                onClick={() => {
+                  closeDrawer();
+                  openStudyNotebook();
+                }}
+              >
+                <span className="rail-link__inner">
+                  <BookOpen className="rail-link__icon" aria-hidden />
+                  <span className="rail-link__label">Vở ghi chép</span>
                 </span>
               </button>
-            </div>
-          </nav>
-        </div>
-
-        {/* Footer Status, Selection Translator Control, Google Account & Theme Switch */}
-        <div className="space-y-2.5 pt-3 border-t border-[var(--rule-subtle)]">
-          {/* Google Account Button / Profile Chip */}
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            className="kb-press w-full px-2.5 py-2 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] hover:bg-[var(--paper-hover)] flex items-center gap-2.5 text-left cursor-pointer"
-          >
-            {authUser ? (
-              <>
-                {authUser.picture ? (
-                  <img
-                    src={authUser.picture}
-                    alt={authUser.name}
-                    referrerPolicy="no-referrer"
-                    className="w-7 h-7 rounded-full object-cover border border-[var(--rule-subtle)] shrink-0"
-                  />
-                ) : (
-                  <span className="w-7 h-7 rounded-full bg-[var(--indigo-soft)] text-[var(--indigo-seal)] border border-[var(--indigo-border)] text-[11px] font-bold flex items-center justify-center shrink-0">
-                    {authUser.name.slice(0, 2).toUpperCase()}
-                  </span>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-[var(--ink-primary)] truncate leading-tight">
-                    {authUser.name}
-                  </div>
-                  <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
-                    {authUser.provider === 'local'
-                      ? 'Hồ sơ cục bộ'
-                      : syncState === 'syncing'
-                        ? 'Đang đồng bộ D1...'
-                        : d1Status.d1Bound
-                          ? 'Đã đồng bộ Cloudflare D1'
-                          : authUser.email}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                <GoogleGIcon className="w-4 h-4 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-[var(--ink-primary)] leading-tight">
-                    Đăng nhập Google / Email
-                  </div>
-                  <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
-                    Đồng bộ tự động Cloudflare D1
-                  </div>
-                </div>
-              </>
-            )}
-          </button>
-
-          {/* Highlight-to-Translate Quick Config */}
-          <div className="space-y-1.5 pb-2 border-b border-[var(--rule-subtle)]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
-                <Languages className="w-3.5 h-3.5 text-[var(--indigo-seal)]" strokeWidth={1.9} />
-                <span>Dịch bôi đen</span>
-              </span>
               <button
                 type="button"
-                role="switch"
-                aria-checked={quickPrefs.enabled}
-                onClick={() =>
-                  setQuickPrefs((p) => {
-                    const next = !p.enabled;
-                    showToast(
-                      next
-                        ? 'Đã bật dịch nhanh khi bôi đen văn bản.'
-                        : 'Đã tắt dịch bôi đen.'
-                    );
-                    return { ...p, enabled: next };
-                  })
-                }
-                className={`kb-press h-7 px-2.5 rounded-[var(--radius-pill)] text-[11px] font-semibold border cursor-pointer ${
-                  quickPrefs.enabled
-                    ? 'bg-[var(--ok-soft)] text-[var(--ok-moss)] border-[var(--ok-border)]'
-                    : 'bg-[var(--paper-inset)] text-[var(--ink-tertiary)] border-[var(--rule-strong)]'
-                }`}
+                className="rail-link rail-tool-btn"
+                onClick={() => {
+                  closeDrawer();
+                  openQuickLookup();
+                }}
               >
-                {quickPrefs.enabled ? 'Đang bật' : 'Đã tắt'}
+                <span className="rail-link__inner">
+                  <Search className="rail-link__icon" aria-hidden />
+                  <span className="rail-link__label">Tra nhanh</span>
+                  <kbd className="kbd-cap" style={{ marginLeft: 'auto' }}>Ctrl K</kbd>
+                </span>
+              </button>
+            </nav>
+          </div>
+        </div>
+
+        <div className="rail__bottom">
+          {auth.user ? (
+            <div className="rail-account">
+              <button
+                type="button"
+                className="rail-account__card"
+                onClick={() => openAuthDialog('login')}
+                aria-label={`Tài khoản ${auth.user.name}. Bấm để xem tiến độ hoặc đăng xuất`}
+              >
+                <AccountAvatar name={auth.user.name} picture={auth.user.picture} size={32} />
+                <span className="rail-account__text">
+                  <span className="rail-account__name">{auth.user.name}</span>
+                  <span className="rail-account__meta">
+                    {auth.user.provider === 'google' ? 'Google, đã lưu tiến độ' : 'Tài khoản, đã lưu tiến độ'}
+                  </span>
+                </span>
+              </button>
+              <a className="rail-account__link" href="#/gioi-thieu">
+                Trang giới thiệu
+              </a>
+            </div>
+          ) : (
+            <div className="rail-account">
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                onClick={() => openAuthDialog('signup')}
+              >
+                <GoogleGIcon size={16} />
+                <span>Lưu tiến độ bằng Google</span>
+              </button>
+              <a className="rail-account__link" href="#/gioi-thieu">
+                Trang giới thiệu
+              </a>
+            </div>
+          )}
+
+          <div className="rail__controls">
+            <div className="rail__heading">Hỗ trợ người mới</div>
+
+            {jaActive && (
+              <button
+                type="button"
+                className="switch-row"
+                role="switch"
+                aria-checked={prefs.showRomaji}
+                onClick={toggleRomaji}
+                title="Phím tắt Alt + R"
+              >
+                <span className="switch-row__text">
+                  <strong>Phiên âm Romaji</strong>
+                  <small>Gợi ý đọc chữ Nhật</small>
+                </span>
+                <span className="m-switch" data-on={prefs.showRomaji} aria-hidden />
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="switch-row"
+              role="switch"
+              aria-checked={prefs.selectionTranslate}
+              onClick={() =>
+                updatePreferences({ selectionTranslate: !prefs.selectionTranslate })
+              }
+            >
+              <span className="switch-row__text">
+                <strong>Bôi đen để dịch</strong>
+                <small>Tra nghĩa ngay trên trang</small>
+              </span>
+              <span className="m-switch" data-on={prefs.selectionTranslate} aria-hidden />
+            </button>
+          </div>
+
+          <div className="rail__footer">
+            <div className="rail__streak" title="Chuỗi ngày duy trì học tập">
+              <Flame aria-hidden />
+              <span>
+                Chuỗi <strong className="num">{progress.streakDays}</strong> ngày
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <a
+                href="#/ung-dung"
+                className="icon-btn icon-btn--sm"
+                title="Ứng dụng dịch cho máy tính Windows"
+                aria-label="Ứng dụng dịch cho máy tính Windows"
+              >
+                <Monitor aria-hidden />
+              </a>
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                aria-label={
+                  prefs.theme === 'dark'
+                    ? 'Chuyển sang giao diện Sáng'
+                    : 'Chuyển sang giao diện Đêm'
+                }
+                title={prefs.theme === 'dark' ? 'Giao diện Sáng' : 'Giao diện Đêm'}
+                onClick={toggleTheme}
+              >
+                {prefs.theme === 'dark' ? <Sun aria-hidden /> : <Moon aria-hidden />}
               </button>
             </div>
-            {quickPrefs.enabled && (
-              <select
-                aria-label="Ngôn ngữ đích khi bôi đen dịch nhanh"
-                value={quickPrefs.targetMode}
-                onChange={(e) =>
-                  setQuickPrefs((p) => ({
-                    ...p,
-                    targetMode: e.target.value as QuickTargetMode,
-                  }))
-                }
-                className="w-full h-8 px-2.5 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] text-xs font-medium text-[var(--ink-primary)] cursor-pointer"
-              >
-                {TARGET_MODE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.shortLabel}
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
-
-          <div className="px-2.5 py-2 rounded-[var(--radius-control)] bg-[var(--paper-inset)] flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] font-medium">
-              <Flame className="w-3.5 h-3.5 text-[var(--vi-anchor)]" strokeWidth={1.9} />
-              Chuỗi học
-            </span>
-            <span className="tabular-nums font-semibold text-[var(--ink-primary)]">
-              {progress.streakDays} ngày · {progress.masteredKana.length}/92 Kana
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-            className="kb-press w-full h-9 px-3 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] hover:bg-[var(--paper-hover)] flex items-center justify-between text-xs font-medium text-[var(--ink-secondary)] cursor-pointer"
-          >
-            <span className="inline-flex items-center gap-2">
-              {theme === 'light' ? (
-                <Moon className="w-3.5 h-3.5 text-[var(--ink-tertiary)]" strokeWidth={1.85} />
-              ) : (
-                <Sun className="w-3.5 h-3.5 text-[var(--vi-anchor)]" strokeWidth={1.85} />
-              )}
-              <span>{theme === 'light' ? 'Chế độ tối ban đêm' : 'Chế độ giấy sáng'}</span>
-            </span>
-          </button>
         </div>
       </aside>
 
-      {/* Mobile Header (< 1024px) */}
-      <header className="lg:hidden sticky top-0 z-30 bg-[var(--paper-canvas)]/95 backdrop-blur-sm border-b border-[var(--rule-subtle)] px-4 h-14 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => handleNavigate('dashboard')}
-          className="kb-press flex items-center gap-2.5 cursor-pointer"
-        >
-          <svg viewBox="0 0 32 32" className="w-7 h-7 shrink-0" aria-hidden="true">
-            <rect width="32" height="32" rx="8" fill="#1E3A8A" />
-            <path
-              d="M7.5 21.5C11 14 21 14 24.5 21.5"
-              stroke="#FFFFFF"
-              strokeWidth="2.3"
-              fill="none"
-              strokeLinecap="round"
-            />
-            <circle cx="11" cy="11.5" r="2.2" fill="#93C5FD" />
-            <circle cx="21" cy="11.5" r="2.2" fill="#5EEAD4" />
-          </svg>
-          <div className="text-left">
-            <div className="text-sm font-semibold leading-none text-[var(--ink-primary)]">
-              Coti Haha
-            </div>
-            <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
-              {activeNavLabel}
-            </div>
-          </div>
-        </button>
-
-        <div className="flex items-center gap-1.5">
+      {/* Mobile Compact Header (hidden on Desktop >= 961px) */}
+      <header className="m-topbar">
+        <div className="m-topbar__left">
           <button
             type="button"
-            onClick={() =>
-              setQuickPrefs((p) => {
-                const next = !p.enabled;
-                showToast(
-                  next
-                    ? 'Đã bật dịch nhanh khi bôi đen văn bản.'
-                    : 'Đã tắt dịch bôi đen.'
-                );
-                return { ...p, enabled: next };
-              })
+            className="icon-btn icon-btn--sm m-topbar__menu-btn"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label={mobileMenuOpen ? 'Đóng thanh điều hướng' : 'Mở thanh điều hướng'}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="app-sidebar"
+          >
+            {mobileMenuOpen ? <PanelLeftClose aria-hidden width={17} height={17} /> : <PanelLeftOpen aria-hidden width={17} height={17} />}
+          </button>
+          <a className="brand" href="#/" aria-label="Coti Haha: Bàn học hôm nay">
+            <BrandMark />
+            <span className="brand__name">Coti Haha</span>
+          </a>
+        </div>
+        <div className="m-topbar__tools">
+          <button
+            type="button"
+            className="icon-btn icon-btn--sm"
+            onClick={openQuickLookup}
+            aria-label="Tra nhanh từ điển (Ctrl+K)"
+            title="Tra nhanh (Ctrl+K)"
+          >
+            <Search aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="text-btn m-topbar__nb-btn"
+            onClick={() => openStudyNotebook()}
+            aria-label="Mở Vở ghi chép đối chiếu"
+            title="Vở ghi"
+          >
+            <BookOpen aria-hidden width={15} height={15} />
+            <span>Vở ghi</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn icon-btn--sm"
+            aria-label={
+              prefs.theme === 'dark'
+                ? 'Chuyển sang giao diện Sáng'
+                : 'Chuyển sang giao diện Đêm'
             }
-            aria-label="Bật hoặc tắt dịch bôi đen"
-            className={`kb-press h-9 px-2.5 rounded-[var(--radius-control)] border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-              quickPrefs.enabled
-                ? 'bg-[var(--indigo-soft)] text-[var(--indigo-seal)] border-[var(--indigo-border)]'
-                : 'bg-[var(--paper-surface)] text-[var(--ink-tertiary)] border-[var(--rule-strong)]'
-            }`}
+            onClick={toggleTheme}
           >
-            <Languages className="w-3.5 h-3.5" strokeWidth={1.85} />
-            <span>{quickPrefs.enabled ? 'Dịch: Bật' : 'Dịch: Tắt'}</span>
-          </button>
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--paper-inset)] text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
-            <Flame className="w-3 h-3 text-[var(--vi-anchor)]" strokeWidth={1.9} />
-            {progress.streakDays}d
-          </span>
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            aria-label={authUser ? `Tài khoản ${authUser.name}` : 'Đăng nhập tài khoản Google'}
-            className="kb-press h-9 px-2.5 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] hover:bg-[var(--paper-hover)] inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-primary)] cursor-pointer"
-          >
-            {authUser?.picture ? (
-              <img
-                src={authUser.picture}
-                alt={authUser.name}
-                referrerPolicy="no-referrer"
-                className="w-5 h-5 rounded-full object-cover"
-              />
-            ) : (
-              <GoogleGIcon className="w-3.5 h-3.5" />
-            )}
-            <span className="max-w-[72px] truncate">
-              {authUser ? authUser.name : 'Google'}
-            </span>
+            {prefs.theme === 'dark' ? <Sun aria-hidden /> : <Moon aria-hidden />}
           </button>
           <button
             type="button"
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-            aria-label={theme === 'light' ? 'Bật chế độ tối' : 'Bật chế độ sáng'}
-            className="kb-press w-9 h-9 rounded-[var(--radius-control)] border border-[var(--rule-strong)] bg-[var(--paper-surface)] flex items-center justify-center text-[var(--ink-secondary)] cursor-pointer"
+            className="m-topbar__account"
+            onClick={() => openAuthDialog(auth.user ? 'login' : 'signup')}
+            aria-label={
+              auth.user
+                ? `Tài khoản ${auth.user.name}`
+                : 'Đăng nhập Google hoặc tạo tài khoản'
+            }
           >
-            {theme === 'light' ? (
-              <Moon className="w-4 h-4" strokeWidth={1.85} />
+            {auth.user ? (
+              <AccountAvatar name={auth.user.name} picture={auth.user.picture} size={28} />
             ) : (
-              <Sun className="w-4 h-4 text-[var(--vi-anchor)]" strokeWidth={1.85} />
+              <GoogleGIcon size={16} />
             )}
           </button>
         </div>
       </header>
 
-      {/* Main Content Stage */}
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 py-6 lg:py-8 pb-24 lg:pb-12">
-        <div className="max-w-[1140px] mx-auto">
-          <Suspense
-            fallback={
-              <div className="kb-card p-8 text-sm text-[var(--ink-tertiary)]">
-                Đang mở không gian học...
-              </div>
-            }
-          >
-            {section === 'dashboard' && (
-              <DashboardView
-                progress={progress}
-                cards={cards}
-                onNavigate={handleNavigate}
-                onQuickTranslate={handleOpenTranslator}
-                onSaveFlashcard={handleSaveFlashcard}
-                savedFronts={savedFronts}
-              />
-            )}
-
-            {section === 'translator' && (
-              <TranslatorView
-                key={`tr-${translatorNonce}`}
-                initialQuery={translatorQuery}
-                onSaveFlashcard={handleSaveFlashcard}
-                savedFronts={savedFronts}
-              />
-            )}
-
-            {section === 'english' && (
-              <EnglishRootsView
-                completedLessons={progress.completedEnLessons}
-                completedTraps={progress.completedTraps}
-                onToggleLessonComplete={handleToggleEnLesson}
-                onToggleTrapComplete={handleToggleTrap}
-                onSaveFlashcard={handleSaveFlashcard}
-                savedFronts={savedFronts}
-                onTryInTranslator={handleOpenTranslator}
-              />
-            )}
-
-            {section === 'japanese' && (
-              <JapaneseZeroView
-                masteredKana={progress.masteredKana}
-                completedLessons={progress.completedJpLessons}
-                onToggleMasteredKana={handleToggleMasteredKana}
-                onToggleLessonComplete={handleToggleJpLesson}
-                onSaveFlashcard={handleSaveFlashcard}
-                savedFronts={savedFronts}
-                onTryInTranslator={handleOpenTranslator}
-              />
-            )}
-
-            {section === 'bridge' && (
-              <BilingualBridgeView
-                onSaveFlashcard={handleSaveFlashcard}
-                savedFronts={savedFronts}
-                onTryInTranslator={handleOpenTranslator}
-              />
-            )}
-
-            {section === 'flashcards' && (
-              <FlashcardsView
-                cards={cards}
-                onReviewCard={handleReviewCard}
-                onAddCard={handleSaveFlashcard}
-                onDeleteCard={handleDeleteCard}
-                onImportCards={handleImportCards}
-              />
-            )}
-
-            {section === 'desktop' && <DesktopAppView />}
-          </Suspense>
-        </div>
-      </main>
-
-      {/* Mobile Sticky Bottom Bar (< 1024px) */}
-      <nav
-        aria-label="Điều hướng nhanh"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--paper-surface)]/95 backdrop-blur-sm border-t border-[var(--rule-subtle)] px-1.5 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
-      >
-        <div className="grid grid-cols-6 gap-0.5 max-w-lg mx-auto">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = section === item.id;
-            return (
+      {/* Main Workspace Stage */}
+      <div className="stage-shell">
+        {sidebarCollapsed && (
+          <header className="desk-collapsed-bar" aria-label="Thanh công cụ nhanh khi đóng thanh bên">
+            <div className="desk-collapsed-bar__left">
               <button
-                key={item.id}
                 type="button"
-                onClick={() => handleNavigate(item.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`kb-press relative flex flex-col items-center justify-center py-1.5 px-1 rounded-[8px] cursor-pointer ${
-                  isActive
-                    ? item.accent === 'jade'
-                      ? 'text-[var(--jp-jade)] bg-[var(--jp-soft)]'
-                      : 'text-[var(--indigo-seal)] bg-[var(--indigo-soft)]'
-                    : 'text-[var(--ink-tertiary)]'
-                }`}
+                className="desk-sidebar-reopen"
+                onClick={toggleSidebar}
+                aria-label="Mở thanh bên"
+                aria-expanded="false"
+                aria-controls="app-sidebar"
+                title="Mở thanh bên (Ctrl+B)"
               >
-                <Icon className="w-[18px] h-[18px]" strokeWidth={1.85} />
-                <span className="text-[11px] font-medium mt-0.5 truncate max-w-full">
-                  {item.shortLabel}
-                </span>
-                {item.id === 'flashcards' && dueCount > 0 && (
-                  <span className="tabular-nums absolute top-0.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--indigo-seal)] text-[var(--paper-surface)] text-[11px] leading-none font-semibold flex items-center justify-center">
-                    {dueCount > 99 ? '99+' : dueCount}
-                  </span>
-                )}
+                <PanelLeftOpen aria-hidden width={16} height={16} />
+                <span>Mở menu</span>
               </button>
-            );
-          })}
-        </div>
+              <a className="desk-collapsed-bar__brand" href="#/" aria-label="Coti Haha: Bàn học hôm nay">
+                <BrandMark />
+                <span>Coti Haha</span>
+              </a>
+              <span className="desk-collapsed-bar__sep" aria-hidden="true">/</span>
+              <span className="desk-collapsed-bar__title">{pageTitleText}</span>
+            </div>
+
+            <div className="desk-collapsed-bar__right">
+              <button
+                type="button"
+                className="desk-bar-btn"
+                onClick={openQuickLookup}
+                title="Tra nhanh từ điển (Ctrl+K)"
+              >
+                <Search aria-hidden width={15} height={15} />
+                <span>Tra nhanh</span>
+                <kbd className="kbd-cap">Ctrl K</kbd>
+              </button>
+              <button
+                type="button"
+                className="desk-bar-btn"
+                onClick={() => openStudyNotebook()}
+              >
+                <BookOpen aria-hidden width={15} height={15} />
+                <span>Vở ghi</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                aria-label={prefs.theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Đêm'}
+                onClick={toggleTheme}
+              >
+                {prefs.theme === 'dark' ? <Sun aria-hidden /> : <Moon aria-hidden />}
+              </button>
+            </div>
+          </header>
+        )}
+
+        <main
+          id="main"
+          ref={mainRef}
+          className="main"
+          tabIndex={-1}
+          data-translatable
+          style={{ outline: 'none' }}
+        >
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.div
+              key={routeKey}
+              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduceMotion ? undefined : { opacity: 0, y: -4 }}
+              transition={
+                reduceMotion
+                  ? { duration: 0 }
+                  : { duration: 0.18, ease: [0.23, 1, 0.32, 1] }
+              }
+            >
+              <Page route={route} />
+            </motion.div>
+          </AnimatePresence>
+        </main>
+
+        <footer className="footer">
+          <div className="footer__inner">
+            <span>
+              <strong>Coti Haha</strong> ({activeModeLabel}): học từ gốc và giải thích sát nghĩa bằng Tiếng Việt.
+            </span>
+            <div className="footer__links">
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                style={{ minHeight: 28, padding: '0 8px' }}
+                onClick={() => openStudyNotebook()}
+              >
+                Vở ghi chép
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                style={{ minHeight: 28, padding: '0 8px' }}
+                onClick={openLanguageSwitcher}
+              >
+                Đổi ngôn ngữ
+              </button>
+              <a href="#/lo-trinh">Sao lưu dữ liệu (.json)</a>
+              <a href="#/ung-dung">Ứng dụng Windows</a>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      {/* Mobile Thumb-Zone Bottom Dock */}
+      <nav className="tabbar" aria-label="Điều hướng di động">
+        {allNav.map((n) => (
+          <a
+            key={n.id}
+            href={n.href}
+            aria-current={current === n.id ? 'page' : undefined}
+          >
+            <n.Icon aria-hidden />
+            <span>{n.short}</span>
+          </a>
+        ))}
       </nav>
 
-      {/* Firebase Auth + Cloudflare D1 Sync Modal */}
-      {authModalOpen && (
-        <Suspense fallback={null}>
-          <AuthModal
-            open={authModalOpen}
-            user={authUser}
-            cards={cards}
-            progress={progress}
-            d1Status={d1Status}
-            syncState={syncState}
-            lastSyncAt={lastSyncAt}
-            syncError={syncError}
-            onClose={() => setAuthModalOpen(false)}
-            onFirebaseConfigUpdated={() => setFbConfigNonce((n) => n + 1)}
-            onLocalProfileSignIn={handleLocalProfileSignIn}
-            onSignOut={handleSignOut}
-            onManualSyncNow={handleManualSyncNow}
-          />
-        </Suspense>
-      )}
-
-      {/* Global Floating Highlight-to-Translate Popover */}
-      <SelectionTranslator
-        enabled={quickPrefs.enabled}
-        sourceLang={quickPrefs.sourceLang}
-        targetMode={quickPrefs.targetMode}
-        triggerMode={quickPrefs.triggerMode}
-        onChangeSourceLang={(sourceLang) =>
-          setQuickPrefs((p) => ({ ...p, sourceLang }))
-        }
-        onChangeTargetMode={(targetMode) =>
-          setQuickPrefs((p) => ({ ...p, targetMode }))
-        }
-        onChangeTriggerMode={(triggerMode) =>
-          setQuickPrefs((p) => ({ ...p, triggerMode }))
-        }
-        onSaveFlashcard={handleSaveFlashcard}
-        savedFronts={savedFronts}
-        onOpenFullTranslator={handleOpenTranslator}
-      />
-
-      {/* Subtle Interruptible Status Toast (CSS transition on transform & opacity only) */}
-      <div
-        role="status"
-        aria-live="polite"
-        className={`pointer-events-none fixed right-4 bottom-20 lg:bottom-6 z-50 transition-[transform,opacity] duration-200 ease-[var(--ease-out)] ${
-          toast.visible
-            ? 'opacity-100 translate-y-0'
-            : 'opacity-0 translate-y-3'
-        }`}
-      >
-        {toast.message && (
-          <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-[10px] bg-[var(--ink-primary)] text-[var(--paper-surface)] shadow-[var(--shadow-popover)] text-xs font-medium">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--ok-moss)]" strokeWidth={2} />
-            <span>{toast.message}</span>
-          </div>
-        )}
-      </div>
+      <LanguageSwitcherModal />
+      <AuthDialog />
+      <StudyNotebookDrawer />
+      <QuickLookupModal />
+      <SelectionTranslate />
     </div>
   );
+}
+
+function Page({ route }: { route: Route }) {
+  switch (route.name) {
+    case 'roadmap':
+      return <RoadmapPage />;
+    case 'lesson':
+      return <LessonPage id={route.id} />;
+    case 'scripts':
+      return <ScriptsPage tab={route.tab} />;
+    case 'translate':
+      return <TranslatePage initial={route.text} />;
+    case 'review':
+      return <ReviewPage />;
+    case 'desktop':
+      return (
+        <Suspense fallback={<div className="skeleton" style={{ height: 320 }} />}>
+          <DesktopAppView />
+        </Suspense>
+      );
+    default:
+      return <TodayPage />;
+  }
 }

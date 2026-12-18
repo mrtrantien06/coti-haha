@@ -7,7 +7,9 @@ export type NavSection =
   | 'flashcards'
   | 'desktop';
 
-export type LangCode = 'en' | 'ja' | 'vi';
+export type StudyLanguageId = 'en' | 'ja' | 'zh' | 'ko' | 'de' | 'fr';
+
+export type LangCode = 'vi' | StudyLanguageId;
 
 export type SyntaxRole =
   | 'subject'
@@ -55,7 +57,7 @@ export interface BilingualSentence {
 
 export interface SrsCard {
   id: string;
-  type: 'en' | 'jp' | 'bilingual' | 'trap';
+  type: 'en' | 'jp' | 'ja' | 'zh' | 'ko' | 'de' | 'fr' | 'bilingual' | 'trap';
   front: string;
   frontReading?: string;
   frontLang: LangCode;
@@ -98,11 +100,12 @@ export interface TranslationResult {
   sourceText: string;
   viNatural: string;
   viLiteral?: string;
-  /** Cross-translated companion language (JA if EN, EN if JA, EN if VI) */
-  altLang: 'en' | 'ja';
+  /** Primary cross-translated companion language */
+  altLang: StudyLanguageId;
   altText: string;
   altReading?: string;
-  /** Secondary companion when source is VI (so VI yields BOTH EN and JA) */
+  /** Secondary companion language when multiple target languages are active */
+  secondAltLang?: StudyLanguageId;
   secondAltText?: string;
   secondAltReading?: string;
   dictionary: TranslationDictionaryGroup[];

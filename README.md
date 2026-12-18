@@ -7,7 +7,7 @@
 npm install
 npm run dev
 ```
-Mở `http://127.0.0.1:5173/`.
+Mở `http://localhost:5175/` (hoặc `http://localhost:4173/` sau khi chạy `npm run build && npm run preview`).
 
 ## Kiến trúc Đăng nhập & Lưu trữ (100% Free, không ngủ đông)
 - **Firebase Auth (Spark Plan — Free 50.000 user/tháng):** Đăng nhập Google 1-click & Email/Mật khẩu.

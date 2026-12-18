@@ -1,9 +1,23 @@
 import type { LangCode } from '../types/learning';
 
-const LANG_LOCALE: Record<LangCode, string> = {
+export const LANG_LOCALE: Record<LangCode, string> = {
   en: 'en-US',
   ja: 'ja-JP',
+  zh: 'zh-CN',
+  ko: 'ko-KR',
+  de: 'de-DE',
+  fr: 'fr-FR',
   vi: 'vi-VN',
+};
+
+const PREFERRED_KEYWORDS: Record<LangCode, string[]> = {
+  en: ['google us english', 'aria', 'samantha', 'natural', 'en-us'],
+  ja: ['google 日本語', 'nanami', 'kyoko', 'haruka', 'natural', 'ja-jp'],
+  zh: ['xiaoxiao', 'yunxi', 'google 普通话', 'tingting', 'meijia', 'natural', 'zh-cn'],
+  ko: ['sunhi', 'injoon', 'google 한국의', 'yuna', 'natural', 'ko-kr'],
+  de: ['katja', 'conrad', 'google deutsch', 'anna', 'natural', 'de-de'],
+  fr: ['denise', 'henri', 'google français', 'thomas', 'amelie', 'natural', 'fr-fr'],
+  vi: ['hoaimy', 'namminh', 'google tiếng việt', 'natural', 'vi-vn'],
 };
 
 export function isSpeechSupported(): boolean {
@@ -15,21 +29,18 @@ function pickVoice(lang: LangCode): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  const target = LANG_LOCALE[lang].toLowerCase();
+  const locale = LANG_LOCALE[lang] ?? LANG_LOCALE.en;
+  const target = locale.toLowerCase();
   const prefix = lang.toLowerCase();
 
-  const preferredKeywords: Record<LangCode, string[]> = {
-    en: ['google us english', 'aria', 'samantha', 'natural', 'en-us'],
-    ja: ['google 日本語', 'nanami', 'kyoko', 'haruka', 'natural', 'ja-jp'],
-    vi: ['hoaimy', 'namminh', 'google tiếng việt', 'vi-vn'],
-  };
-
-  const matching = voices.filter(
-    (v) => v.lang.toLowerCase() === target || v.lang.toLowerCase().startsWith(prefix)
-  );
+  const matching = voices.filter((v) => {
+    const vLang = v.lang.toLowerCase().replace('_', '-');
+    return vLang === target || vLang.startsWith(`${prefix}-`) || vLang === prefix;
+  });
   if (!matching.length) return null;
 
-  for (const kw of preferredKeywords[lang]) {
+  const keywords = PREFERRED_KEYWORDS[lang] ?? PREFERRED_KEYWORDS.en;
+  for (const kw of keywords) {
     const found = matching.find((v) => v.name.toLowerCase().includes(kw));
     if (found) return found;
   }
@@ -53,9 +64,10 @@ export function speak(
     return;
   }
 
+  const locale = LANG_LOCALE[lang] ?? LANG_LOCALE.en;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = LANG_LOCALE[lang];
+  utterance.lang = locale;
   utterance.rate = Math.max(0.5, Math.min(1.5, rate));
   utterance.pitch = 1;
 
@@ -115,7 +127,7 @@ export function startListening(
   }
 
   const recognition = new Ctor();
-  recognition.lang = LANG_LOCALE[lang];
+  recognition.lang = LANG_LOCALE[lang] ?? LANG_LOCALE.en;
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
   recognition.continuous = false;
@@ -158,10 +170,11 @@ export function startListening(
 
 /** Normalize text and compute similarity percentage (0..100) for speaking/dictation checks */
 export function scoreTranscript(expected: string, actual: string, lang: LangCode): number {
+  const isCharScript = lang === 'ja' || lang === 'zh';
   const clean = (s: string) =>
     s
       .toLowerCase()
-      .replace(/[.,!?;:'"()「」。、！？・\s]+/g, lang === 'ja' ? '' : ' ')
+      .replace(/[.,!?;:'"()「」。、！？・，；：（）¿¡«»\s]+/g, isCharScript ? '' : ' ')
       .trim();
 
   const a = clean(expected);
@@ -169,7 +182,7 @@ export function scoreTranscript(expected: string, actual: string, lang: LangCode
   if (!a || !b) return 0;
   if (a === b) return 100;
 
-  if (lang === 'ja') {
+  if (isCharScript) {
     const charsA = [...a];
     const charsB = [...b];
     const matches = charsA.filter((c) => charsB.includes(c)).length;

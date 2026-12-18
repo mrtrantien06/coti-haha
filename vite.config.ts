@@ -178,7 +178,32 @@ function translateApiPlugin(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), translateApiPlugin()],
   server: {
-    host: '127.0.0.1',
-    port: 5173,
+    host: true,
+    port: 5175,
+  },
+  preview: {
+    host: true,
+    port: 4173,
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('firebase')) return 'firebase';
+          if (id.includes('node_modules')) return 'vendor';
+          if (id.includes('nuanceLexicon') || id.includes('lib/translator')) return 'translator-lexicon';
+          if (
+            id.includes('englishData') ||
+            id.includes('japaneseData') ||
+            id.includes('bilingualData') ||
+            id.includes('n5BilingualLessons') ||
+            id.includes('polyglotStarterLessons')
+          ) {
+            return 'course-corpus';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });
