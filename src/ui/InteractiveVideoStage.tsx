@@ -14,6 +14,7 @@ import {
   Play,
   RotateCcw,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { SceneArtInfo } from '../course/sceneArt';
@@ -29,8 +30,9 @@ import {
   playStampSound,
   playTickSound,
   playWrongThud,
+  unlockSoundFx,
 } from '../lib/soundFx';
-import { speak, stopSpeaking } from '../lib/speech';
+import { setSpeechRate, speak, stopSpeaking } from '../lib/speech';
 import type { LangCode } from '../types/learning';
 import { BlockView } from './Blocks';
 import { Audio, isCjkLang } from './primitives';
@@ -202,6 +204,9 @@ export function InteractiveVideoStage({
   const [localTime, setLocalTime] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [voiceActive, setVoiceActive] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [narrationProgress, setNarrationProgress] = useState<number | null>(null);
   const [speed, setSpeed] = useState<(typeof SPEED_OPTIONS)[number]>(1);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [ccOpen, setCcOpen] = useState(true);
@@ -215,10 +220,20 @@ export function InteractiveVideoStage({
   const [wrongShakeId, setWrongShakeId] = useState<string | null>(null);
 
   const lastBeatIdRef = useRef<string | null>(null);
+  const narratedBeatKeyRef = useRef<string | null>(null);
+  const voiceSpeakingRef = useRef(false);
+  const advanceTimerRef = useRef<number | null>(null);
   const lastTickSecRef = useRef<number>(6);
   const celebrationTimerRef = useRef<number | null>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const stageSelfRef = useRef<HTMLDivElement>(null);
+
+  const clearAdvanceTimer = () => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+  };
 
   const clearCelebration = () => {
     if (celebrationTimerRef.current !== null) {
@@ -228,11 +243,20 @@ export function InteractiveVideoStage({
     setCelebrating(false);
   };
 
-  // Reset per-scene playback state when changing chapter / scene
+  // Reset per-scene playback state when changing chapter / scene (skip first mount so auto-narration isn't aborted!)
+  const hasMountedSceneRef = useRef(false);
   useEffect(() => {
+    if (!hasMountedSceneRef.current) {
+      hasMountedSceneRef.current = true;
+      return;
+    }
     stopSpeaking();
+    clearAdvanceTimer();
     clearCelebration();
+    voiceSpeakingRef.current = false;
+    narratedBeatKeyRef.current = null;
     setVoiceActive(false);
+    setNarrationProgress(null);
     setLocalTime(0);
     setWaitingForDrill(false);
     setCountdownLeft(5);
@@ -265,7 +289,9 @@ export function InteractiveVideoStage({
     activeDrill && (revealAll || (currentBeat && currentBeat.kind === 'drill'))
   );
 
-  // Advance video clock smoothly at ~25fps while playing & not paused at an unanswered drill
+  // Advance video clock smoothly at ~22fps while playing.
+  // When real TTS narration is speaking, hold the visual clock inside the current beat
+  // so the teacher's voice is NEVER cut off mid-sentence!
   useEffect(() => {
     if (!scene || !playing || waitingForDrill || revealAll) return;
     let last = performance.now();
@@ -276,6 +302,14 @@ export function InteractiveVideoStage({
 
       setLocalTime((prev) => {
         const next = prev + dt;
+        // Hold softly inside the current beat while narrator is still speaking it
+        const beat = scene.beats[activeBeatIndex];
+        if (beat && soundOn && !audioBlocked && voiceSpeakingRef.current) {
+          const maxBeatTime = Math.max(beat.offsetSec, beat.offsetSec + beat.durationSec - 0.15);
+          if (next > maxBeatTime) {
+            return maxBeatTime;
+          }
+        }
         // Pause right at the interactive drill beat if unanswered
         if (
           typeof scene.drillOffsetSec === 'number' &&
@@ -302,18 +336,84 @@ export function InteractiveVideoStage({
     }, 45);
 
     return () => window.clearInterval(id);
-  }, [scene, playing, waitingForDrill, revealAll, speed, drillAnswered, sceneIndex, timeline.scenes.length, onSelectScene]);
+  }, [scene, activeBeatIndex, soundOn, audioBlocked, playing, waitingForDrill, revealAll, speed, drillAnswered, sceneIndex, timeline.scenes.length, onSelectScene]);
 
-  // Subtle cue pop SFX when each animated beat appears on the whiteboard
+  // Sync playback rate live if user changes speed while teacher is talking
   useEffect(() => {
-    if (!currentBeat || revealAll) return;
-    if (lastBeatIdRef.current && lastBeatIdRef.current !== currentBeat.id && sfxOn && playing) {
-      if (currentBeat.kind !== 'drill') {
-        playBeatPop();
+    setSpeechRate(speed);
+  }, [speed]);
+
+  // Helper that actually speaks a beat via /api/tts MP3 stream (with OS fallback)
+  const narrateBeat = (beat: VideoBeat, beatIdx: number, force = false) => {
+    if (!soundOn && !force) return;
+    clearAdvanceTimer();
+    const text = beat.captionVi || scene?.narrationVi || '';
+    if (!text.trim()) return;
+
+    voiceSpeakingRef.current = true;
+    setVoiceActive(true);
+    setNarrationProgress(0);
+
+    speak(
+      text,
+      'vi',
+      speed,
+      () => {
+        voiceSpeakingRef.current = false;
+        setVoiceActive(false);
+        setNarrationProgress(null);
+
+        // When narration completes naturally (and not paused/blocked/waiting on drill),
+        // advance cleanly to the next beat or scene after a brief 350ms breath!
+        if (!force && beat.kind !== 'drill' && scene) {
+          const nextBeat = scene.beats[beatIdx + 1];
+          advanceTimerRef.current = window.setTimeout(() => {
+            if (nextBeat) {
+              if (nextBeat.kind === 'drill' && !drillAnswered) {
+                setWaitingForDrill(true);
+                setCountdownLeft(5);
+                lastTickSecRef.current = 6;
+              }
+              setLocalTime(nextBeat.offsetSec + 0.05);
+            } else if (sceneIndex < timeline.scenes.length - 1) {
+              onSelectScene(sceneIndex + 1);
+            } else {
+              setPlaying(false);
+            }
+          }, 350);
+        }
+      },
+      {
+        onBlocked: () => {
+          voiceSpeakingRef.current = false;
+          setVoiceActive(false);
+          setNarrationProgress(null);
+          setAudioBlocked(true);
+        },
+        onProgress: (ratio) => {
+          setNarrationProgress(ratio);
+        },
       }
+    );
+  };
+
+  // AUTO-NARRATE every beat as soon as it becomes active (real teacher voice!)
+  useEffect(() => {
+    if (!scene || !currentBeat || !soundOn || revealAll) return;
+    if (!playing && !waitingForDrill) return;
+    if (audioBlocked) return;
+
+    const beatKey = `${scene.slideId}:${currentBeat.id}`;
+    if (narratedBeatKeyRef.current === beatKey) return;
+    narratedBeatKeyRef.current = beatKey;
+
+    if (sfxOn && lastBeatIdRef.current && lastBeatIdRef.current !== currentBeat.id && currentBeat.kind !== 'drill') {
+      playBeatPop();
     }
     lastBeatIdRef.current = currentBeat.id;
-  }, [currentBeat?.id, revealAll, sfxOn, playing]);
+
+    narrateBeat(currentBeat, activeBeatIndex, false);
+  }, [scene?.slideId, currentBeat?.id, activeBeatIndex, playing, waitingForDrill, soundOn, revealAll, audioBlocked]);
 
   // 5-second ticking countdown while paused on interactive drill
   useEffect(() => {
@@ -338,11 +438,17 @@ export function InteractiveVideoStage({
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  // Stop speech and pending celebration timers when unmounting
+  // Stop speech and pending timers when leaving the classroom component for real
+  const mountedRef = useRef(false);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      stopSpeaking();
-      clearCelebration();
+      mountedRef.current = false;
+      window.setTimeout(() => {
+        if (!mountedRef.current) {
+          stopSpeaking();
+        }
+      }, 60);
     };
   }, []);
 
@@ -378,34 +484,77 @@ export function InteractiveVideoStage({
     : scene.beats.slice(0, activeBeatIndex + 1);
   const isShowingDrillStage = isOnDrillBeat && activeDrill;
 
-  const speakCurrentBeat = () => {
-    const lang: LangCode =
-      activeDrill?.audioLang ??
-      (lessonTrack === 'jp' ? 'ja' : 'en');
-    if (isShowingDrillStage && activeDrill?.audioText) {
-      speak(activeDrill.audioText, lang, Math.min(1.05, 0.9 * speed), () => setVoiceActive(false));
+  const speakCurrentBeat = (force = false) => {
+    unlockSoundFx();
+    setAudioBlocked(false);
+    setSoundOn(true);
+    if (isShowingDrillStage && activeDrill?.audioText && force) {
+      const lang: LangCode =
+        activeDrill.audioLang ?? (lessonTrack === 'jp' ? 'ja' : 'en');
+      voiceSpeakingRef.current = true;
       setVoiceActive(true);
+      speak(
+        activeDrill.audioText,
+        lang,
+        Math.min(1.2, 0.92 * speed),
+        () => {
+          voiceSpeakingRef.current = false;
+          setVoiceActive(false);
+        },
+        { onBlocked: () => setAudioBlocked(true) }
+      );
       return;
     }
-    const caption = currentBeat?.captionVi ?? scene.narrationVi;
-    speak(caption, 'vi', Math.min(1.35, 0.95 * speed), () => setVoiceActive(false));
-    setVoiceActive(true);
+    if (currentBeat) {
+      narratedBeatKeyRef.current = `${scene.slideId}:${currentBeat.id}`;
+      narrateBeat(currentBeat, activeBeatIndex, force);
+    }
+  };
+
+  const handleToggleSound = () => {
+    unlockSoundFx();
+    if (soundOn && !audioBlocked) {
+      stopSpeaking();
+      clearAdvanceTimer();
+      voiceSpeakingRef.current = false;
+      setVoiceActive(false);
+      setSoundOn(false);
+    } else {
+      setSoundOn(true);
+      setAudioBlocked(false);
+      if (currentBeat) {
+        narratedBeatKeyRef.current = `${scene.slideId}:${currentBeat.id}`;
+        narrateBeat(currentBeat, activeBeatIndex, false);
+      }
+    }
   };
 
   const handleTogglePlay = () => {
+    unlockSoundFx();
+    if (audioBlocked && soundOn) {
+      setAudioBlocked(false);
+      setPlaying(true);
+      if (currentBeat) {
+        narratedBeatKeyRef.current = `${scene.slideId}:${currentBeat.id}`;
+        narrateBeat(currentBeat, activeBeatIndex, false);
+      }
+      return;
+    }
     if (waitingForDrill && !drillAnswered) {
-      // Gently let user know to pick an answer or keep voice reading the prompt
       if (voiceActive) {
         stopSpeaking();
+        voiceSpeakingRef.current = false;
         setVoiceActive(false);
       } else {
-        speakCurrentBeat();
+        speakCurrentBeat(true);
       }
       return;
     }
     if (playing) {
       setPlaying(false);
+      clearAdvanceTimer();
       stopSpeaking();
+      voiceSpeakingRef.current = false;
       setVoiceActive(false);
     } else {
       if (localTime >= scene.durationSec - 0.1) {
@@ -413,12 +562,18 @@ export function InteractiveVideoStage({
       }
       setRevealAll(false);
       setPlaying(true);
-      speakCurrentBeat();
+      if (soundOn && currentBeat) {
+        narratedBeatKeyRef.current = `${scene.slideId}:${currentBeat.id}`;
+        narrateBeat(currentBeat, activeBeatIndex, false);
+      }
     }
   };
 
   const handlePickAnswer = (optIdx: number) => {
     if (!activeDrill) return;
+    unlockSoundFx();
+    setAudioBlocked(false);
+    clearAdvanceTimer();
     const isRight = optIdx === activeDrill.correctIndex;
     onSelectAnswer(activeDrill.id, optIdx);
     setWaitingForDrill(false);
@@ -433,9 +588,13 @@ export function InteractiveVideoStage({
         setCelebrating(false);
         celebrationTimerRef.current = null;
       }, 2100);
-      if (activeDrill.audioText) {
-        speak(activeDrill.audioText, activeDrill.audioLang ?? 'en', 0.92, () => setVoiceActive(false));
+      if (soundOn && activeDrill.audioText) {
+        voiceSpeakingRef.current = true;
         setVoiceActive(true);
+        speak(activeDrill.audioText, activeDrill.audioLang ?? 'en', 0.92, () => {
+          voiceSpeakingRef.current = false;
+          setVoiceActive(false);
+        });
       }
     } else {
       clearCelebration();
@@ -511,9 +670,10 @@ export function InteractiveVideoStage({
 
   const captionText = currentBeat?.captionVi ?? scene.narrationVi;
   const activeWordProgress = useMemo(() => {
+    if (narrationProgress !== null) return narrationProgress;
     if (!currentBeat || revealAll) return 1;
     return Math.max(0, Math.min(1, (localTime - currentBeat.offsetSec) / Math.max(0.8, currentBeat.durationSec)));
-  }, [currentBeat, localTime, revealAll]);
+  }, [narrationProgress, currentBeat, localTime, revealAll]);
 
   const captionWords = captionText.split(' ');
   const activeWordCutoff = Math.floor(activeWordProgress * captionWords.length);
@@ -537,6 +697,16 @@ export function InteractiveVideoStage({
           </div>
 
           <div className="iv-canvas__head-right">
+            {audioBlocked && soundOn && (
+              <button
+                type="button"
+                className="iv-audio-unblock"
+                onClick={() => speakCurrentBeat(false)}
+              >
+                <Volume2 aria-hidden width={15} height={15} />
+                <span>Bấm để bật tiếng giảng bài</span>
+              </button>
+            )}
             {waitingForDrill && !drillAnswered && (
               <CountdownBadge secondsLeft={countdownLeft} maxSeconds={5} />
             )}
@@ -1061,6 +1231,21 @@ export function InteractiveVideoStage({
                 )}
               </AnimatePresence>
             </div>
+
+            <button
+              type="button"
+              className="iv-ctrl-pill"
+              data-active={soundOn && !audioBlocked ? 'true' : undefined}
+              onClick={handleToggleSound}
+              aria-label={soundOn && !audioBlocked ? 'Tắt giọng đọc' : 'Bật giọng đọc'}
+              title={soundOn && !audioBlocked ? 'Tắt tiếng giảng bài' : 'Bật tiếng giảng bài'}
+            >
+              {soundOn && !audioBlocked ? (
+                <Volume2 aria-hidden width={14} height={14} />
+              ) : (
+                <VolumeX aria-hidden width={14} height={14} />
+              )}
+            </button>
 
             <button
               type="button"

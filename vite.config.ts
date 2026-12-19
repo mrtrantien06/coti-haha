@@ -163,14 +163,76 @@ function attachTranslateMiddleware(middlewares: { use: (path: string, fn: (req: 
   });
 }
 
+const TTS_LANG_MAP: Record<string, string> = {
+  vi: 'vi',
+  en: 'en',
+  ja: 'ja',
+  jp: 'ja',
+  zh: 'zh-CN',
+  ko: 'ko',
+  de: 'de',
+  fr: 'fr',
+};
+
+function attachTtsMiddleware(middlewares: { use: (path: string, fn: (req: IncomingMessage, res: ServerResponse) => void) => void }) {
+  middlewares.use('/api/tts', async (req, res) => {
+    if (req.method !== 'GET') {
+      res.statusCode = 405;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+      return;
+    }
+
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const rawLang = (reqUrl.searchParams.get('lang') || 'vi').toLowerCase();
+    const tl = TTS_LANG_MAP[rawLang];
+    const text = (reqUrl.searchParams.get('q') || '').trim().slice(0, 220);
+
+    if (!tl || !text) {
+      res.statusCode = 400;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: 'Invalid lang or missing q' }));
+      return;
+    }
+
+    try {
+      const ttsUrl =
+        `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`;
+      const upstream = await fetch(ttsUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!upstream.ok) {
+        res.statusCode = 502;
+        res.end(JSON.stringify({ error: `TTS HTTP ${upstream.status}` }));
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(buf.length));
+      res.end(buf);
+    } catch (err) {
+      res.statusCode = 502;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'TTS error' }));
+    }
+  });
+}
+
 function translateApiPlugin(): Plugin {
   return {
     name: 'kotobridge-translate-api',
     configureServer(server) {
       attachTranslateMiddleware(server.middlewares);
+      attachTtsMiddleware(server.middlewares);
     },
     configurePreviewServer(server) {
       attachTranslateMiddleware(server.middlewares);
+      attachTtsMiddleware(server.middlewares);
     },
   };
 }

@@ -275,9 +275,91 @@ function extractBearerToken(request: Request): string | null {
   return token || null;
 }
 
+const TTS_LANG_MAP: Record<string, string> = {
+  vi: 'vi',
+  en: 'en',
+  ja: 'ja',
+  jp: 'ja',
+  zh: 'zh-CN',
+  ko: 'ko',
+  de: 'de',
+  fr: 'fr',
+};
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // 0. Real MP3 TTS proxy (works on every browser without OS language voice packs)
+    if (url.pathname === '/api/tts') {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204 });
+      }
+      if (request.method !== 'GET') {
+        return jsonResponse({ error: 'Method Not Allowed' }, 405);
+      }
+
+      const rawLang = (url.searchParams.get('lang') || 'vi').toLowerCase();
+      const tl = TTS_LANG_MAP[rawLang];
+      const text = (url.searchParams.get('q') || '').trim().slice(0, 220);
+
+      if (!tl) {
+        return jsonResponse({ error: 'Unsupported language' }, 400);
+      }
+      if (!text) {
+        return jsonResponse({ error: 'Missing text' }, 400);
+      }
+
+      try {
+        const ttsUrl =
+          `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`;
+        const upstream = await fetch(ttsUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            Referer: 'https://translate.google.com/',
+          },
+          signal: AbortSignal.timeout(7000),
+        });
+
+        if (!upstream.ok) {
+          const fallbackUrl =
+            `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`;
+          const fallback = await fetch(fallbackUrl, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (!fallback.ok) {
+            return jsonResponse({ error: `TTS upstream HTTP ${fallback.status}` }, 502);
+          }
+          const audioBytes = await fallback.arrayBuffer();
+          return new Response(audioBytes, {
+            status: 200,
+            headers: {
+              'Content-Type': 'audio/mpeg',
+              'Cache-Control': 'public, max-age=86400',
+              'Accept-Ranges': 'bytes',
+            },
+          });
+        }
+
+        const audioBytes = await upstream.arrayBuffer();
+        return new Response(audioBytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'audio/mpeg',
+            'Cache-Control': 'public, max-age=86400',
+            'Accept-Ranges': 'bytes',
+          },
+        });
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'TTS upstream unavailable' },
+          502
+        );
+      }
+    }
 
     // 1. Live translation proxy
     if (url.pathname === '/api/translate') {

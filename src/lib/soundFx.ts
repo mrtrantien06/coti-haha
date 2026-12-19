@@ -19,6 +19,11 @@ function getCtx(): AudioContext | null {
   return sharedCtx;
 }
 
+/** Unlock Web Audio context on first user gesture so chimes/ticks fire reliably. */
+export function unlockSoundFx(): void {
+  getCtx();
+}
+
 /** Warm rising wooden chime when learner picks the right answer. */
 export function playCorrectChime(): void {
   const ctx = getCtx();

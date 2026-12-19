@@ -8630,6 +8630,29 @@ html[data-theme="dark"] .iv-canvas {
   color: var(--ink);
 }
 
+.iv-audio-unblock {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid #c63626;
+  background: #c63626;
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 20px -10px rgb(198 54 38 / 0.7);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.iv-audio-unblock:hover {
+  background: #a82c1e;
+  transform: translateY(-1px);
+}
+
 /* Beat pill strip */
 .iv-beat-pills {
   display: flex;

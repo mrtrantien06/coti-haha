@@ -76,8 +76,13 @@ export function LessonPage({ id }: { id: string }) {
   );
   const theaterShellRef = useRef<HTMLDivElement>(null);
 
+  const prevLessonIdRef = useRef(id);
   useEffect(() => {
-    stopSpeaking();
+    const lessonChanged = prevLessonIdRef.current !== id;
+    prevLessonIdRef.current = id;
+    if (lessonChanged) {
+      stopSpeaking();
+    }
     if (lesson) openLesson(lesson.id);
     window.scrollTo({ top: 0 });
     setActiveTab(lesson?.checkpoint ? 'quiz' : 'classroom');
@@ -88,9 +93,16 @@ export function LessonPage({ id }: { id: string }) {
     setWrongOnlyIds(null);
   }, [id]);
 
+  const lessonMountedRef = useRef(false);
   useEffect(() => {
+    lessonMountedRef.current = true;
     return () => {
-      stopSpeaking();
+      lessonMountedRef.current = false;
+      window.setTimeout(() => {
+        if (!lessonMountedRef.current) {
+          stopSpeaking();
+        }
+      }, 60);
     };
   }, []);
 
