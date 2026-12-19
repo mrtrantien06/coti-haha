@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { getPreferences, usePreferences } from '../app/preferences';
 import { LESSONS as CORE_LESSONS } from './curriculum';
+import { withJpd113Quizzes } from './jpd113QuizInject';
 import { POLYGLOT_STARTER_LESSONS } from './polyglotStarterLessons';
 import { scopeCurriculum, scopeLessonContent } from './scoping';
 import type {
@@ -365,6 +366,8 @@ let cachedScoped: {
 } | null = null;
 const listeners = new Set<() => void>();
 
+const BASE_LESSONS: Lesson[] = withJpd113Quizzes(CORE_LESSONS);
+
 function rebuildAllLessons(): Lesson[] {
   const activePackDrafts = CURATED_EXPANSION_PACKS.filter((p) =>
     state.enabledPackIds.includes(p.id)
@@ -381,7 +384,7 @@ function rebuildAllLessons(): Lesson[] {
   const stages: StageId[] = ['s1', 's2', 's3', 's4', 's5'];
 
   for (const st of stages) {
-    const coreInStage = CORE_LESSONS.filter((l) => l.stage === st);
+    const coreInStage = BASE_LESSONS.filter((l) => l.stage === st);
     const checkpoint = coreInStage.find((l) => l.checkpoint);
     const regular = coreInStage.filter((l) => !l.checkpoint);
     const extraInStage = extras.filter((l) => l.stage === st);

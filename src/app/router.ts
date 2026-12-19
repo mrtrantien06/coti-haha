@@ -24,6 +24,7 @@ export type Route =
   | { name: 'scripts'; tab?: ScriptTab }
   | { name: 'translate'; text?: string }
   | { name: 'review' }
+  | { name: 'exambank' }
   | { name: 'desktop' };
 
 export function parse(hash: string): Route {
@@ -45,6 +46,8 @@ export function parse(hash: string): Route {
       return { name: 'translate', text: params.get('q') ?? undefined };
     case 'on-tap':
       return { name: 'review' };
+    case 'kho-de':
+      return { name: 'exambank' };
     case 'ung-dung':
       return { name: 'desktop' };
     default:
@@ -68,6 +71,8 @@ export function href(route: Route): string {
       return route.text ? `#/dich?q=${encodeURIComponent(route.text)}` : '#/dich';
     case 'review':
       return '#/on-tap';
+    case 'exambank':
+      return '#/kho-de';
     case 'desktop':
       return '#/ung-dung';
   }

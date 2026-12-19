@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChevronRight,
   Compass,
+  FileCheck2,
   Flame,
   Globe2,
   Languages,
@@ -43,6 +44,7 @@ import { LessonPage } from './pages/Lesson';
 import { ScriptsPage } from './pages/Scripts';
 import { TranslatePage } from './pages/Translate';
 import { ReviewPage } from './pages/Review';
+import { ExamBankPage } from './pages/ExamBank';
 import { WelcomeHomePage } from './pages/WelcomeHome';
 import {
   AccountAvatar,
@@ -70,7 +72,7 @@ const DesktopAppView = lazy(() =>
   import('./components/DesktopAppView').then((m) => ({ default: m.DesktopAppView }))
 );
 
-type NavId = 'today' | 'roadmap' | 'scripts' | 'translate' | 'review';
+type NavId = 'today' | 'roadmap' | 'scripts' | 'translate' | 'review' | 'exambank';
 
 function scriptsNavLabel(langs: readonly StudyLanguageId[]): string {
   if (langs.length === 1) {
@@ -140,6 +142,8 @@ function titleFor(route: Route, scriptsLabel: string) {
       return 'Dịch chuẩn sát nghĩa';
     case 'review':
       return 'Ôn tập thẻ SM-2';
+    case 'exambank':
+      return 'Kho đề JPD113';
     case 'desktop':
       return 'Ứng dụng máy tính';
     default:
@@ -185,9 +189,11 @@ export default function App() {
   const toolNav = [
     { id: 'translate' as const, href: '#/dich', label: 'Dịch sát nghĩa', short: 'Dịch', Icon: Languages },
     { id: 'review' as const, href: '#/on-tap', label: 'Ôn tập thẻ SM-2', short: 'Ôn tập', Icon: Layers },
+    { id: 'exambank' as const, href: '#/kho-de', label: 'Kho đề JPD113', short: 'Kho đề', Icon: FileCheck2 },
   ] as const;
 
-  const allNav = [...learnNav, ...toolNav] as const;
+  const tabbarNav = [...learnNav, toolNav[0], toolNav[1]] as const;
+  type SidebarNavItem = (typeof learnNav)[number] | (typeof toolNav)[number];
 
   const routeKey =
     route.name === 'lesson'
@@ -266,7 +272,7 @@ export default function App() {
   const sidebarCollapsed = prefs.sidebarCollapsed;
   const closeDrawer = () => setMobileMenuOpen(false);
 
-  const renderSidebarLink = (item: (typeof allNav)[number], badge?: React.ReactNode) => {
+  const renderSidebarLink = (item: SidebarNavItem, badge?: React.ReactNode) => {
     const isActive = current === item.id;
     return (
       <a
@@ -435,6 +441,7 @@ export default function App() {
                   {due}
                 </span>
               )}
+              {renderSidebarLink(toolNav[2])}
               <button
                 type="button"
                 className="rail-link rail-tool-btn"
@@ -757,7 +764,7 @@ export default function App() {
 
       {/* Mobile Thumb-Zone Bottom Dock */}
       <nav className="tabbar" aria-label="Điều hướng di động">
-        {allNav.map((n) => (
+        {tabbarNav.map((n) => (
           <a
             key={n.id}
             href={n.href}
@@ -790,6 +797,8 @@ function Page({ route }: { route: Route }) {
       return <TranslatePage initial={route.text} />;
     case 'review':
       return <ReviewPage />;
+    case 'exambank':
+      return <ExamBankPage />;
     case 'desktop':
       return (
         <Suspense fallback={<div className="skeleton" style={{ height: 320 }} />}>

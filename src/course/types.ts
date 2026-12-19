@@ -86,10 +86,14 @@ export type Block =
 export interface QuizQuestion {
   id: string;
   prompt: string;
+  passage?: string;
   sentence?: string;
+  imageUrl?: string;
+  imageAlt?: string;
   options: string[];
   correctIndex: number;
   explanation: string;
+  sourceExam?: string;
   lang?: StudyLanguageId;
 }
 

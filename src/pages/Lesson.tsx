@@ -8,8 +8,8 @@ import {
   Filter,
   Globe2,
   Lightbulb,
-  PanelLeftClose,
-  PanelLeftOpen,
+  PanelBottomClose,
+  PanelBottomOpen,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -75,6 +75,7 @@ export function LessonPage({ id }: { id: string }) {
     typeof window !== 'undefined' ? !window.matchMedia('(max-width: 960px)').matches : true
   );
   const theaterShellRef = useRef<HTMLDivElement>(null);
+  const chapterRailRef = useRef<HTMLElement>(null);
 
   const prevLessonIdRef = useRef(id);
   useEffect(() => {
@@ -137,6 +138,15 @@ export function LessonPage({ id }: { id: string }) {
 
   const safeSlideIdx = Math.min(slideIdx, Math.max(0, slides.length - 1));
   const currentSlide = slides[safeSlideIdx];
+
+  useEffect(() => {
+    const rail = chapterRailRef.current;
+    if (!rail || rail.scrollWidth <= rail.clientWidth) return;
+    const activeBtn = rail.querySelector<HTMLElement>('[data-active="true"]');
+    if (!activeBtn) return;
+    const targetLeft = activeBtn.offsetLeft - rail.clientWidth / 2 + activeBtn.offsetWidth / 2;
+    rail.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+  }, [safeSlideIdx, chapterOpen, activeTab]);
 
   const goToSlide = (idx: number) => {
     stopSpeaking();
@@ -235,14 +245,14 @@ export function LessonPage({ id }: { id: string }) {
               type="button"
               className="theater-rail-toggle"
               onClick={() => setChapterOpen((v) => !v)}
-              aria-label={chapterOpen ? 'Ẩn danh sách bước' : 'Hiện danh sách bước'}
+              aria-label={chapterOpen ? 'Ẩn thanh bước bên dưới' : 'Hiện thanh bước bên dưới'}
               aria-expanded={chapterOpen}
-              title={chapterOpen ? 'Ẩn cột bước (Ctrl+B)' : 'Hiện cột bước (Ctrl+B)'}
+              title={chapterOpen ? 'Ẩn thanh bước (Ctrl+B)' : 'Hiện thanh bước (Ctrl+B)'}
             >
               {chapterOpen ? (
-                <PanelLeftClose aria-hidden width={15} height={15} />
+                <PanelBottomClose aria-hidden width={15} height={15} />
               ) : (
-                <PanelLeftOpen aria-hidden width={15} height={15} />
+                <PanelBottomOpen aria-hidden width={15} height={15} />
               )}
               <span className="theater-rail-toggle__label">
                 {chapterOpen ? 'Ẩn bước' : 'Hiện bước'}
@@ -291,37 +301,9 @@ export function LessonPage({ id }: { id: string }) {
         </div>
       </header>
 
-      {/* CLASSROOM MODE: INTERACTIVE VIDEO LECTURE STAGE */}
+      {/* CLASSROOM MODE: FULL-WIDTH VIDEO STAGE + HORIZONTAL BOTTOM STEPS STRIP */}
       {activeTab === 'classroom' && currentSlide && videoTimeline && sceneArt && (
         <div className="theater-body" data-chapters-open={chapterOpen ? 'true' : 'false'}>
-          {chapterOpen && (
-            <nav className="theater-chapter-rail" aria-label="Các bước trong bài">
-              {slides.map((s, idx) => {
-                const active = idx === safeSlideIdx;
-                const seen = visitedSlides.includes(idx);
-                const hasDrill = Boolean(s.drill);
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="theater-chapter-btn"
-                    data-active={active ? 'true' : undefined}
-                    data-done={seen ? 'true' : undefined}
-                    onClick={() => goToSlide(idx)}
-                  >
-                    <span className="theater-chapter-btn__num">
-                      {seen && !active ? <Check aria-hidden width={13} height={13} /> : idx + 1}
-                    </span>
-                    <span className="theater-chapter-btn__label">{s.title}</span>
-                    {hasDrill && (
-                      <span className="iv-rail-dot" title="Có câu bấm chọn phản xạ" aria-hidden="true" />
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          )}
-
           <div className="theater-stage-wrap iv-stage-wrap">
             {!inActiveScope && (
               <div className="iv-scope-note">
@@ -375,6 +357,38 @@ export function LessonPage({ id }: { id: string }) {
               }
             />
           </div>
+
+          {chapterOpen && (
+            <nav
+              ref={chapterRailRef}
+              className="theater-chapter-rail"
+              aria-label="Các bước trong bài"
+            >
+              {slides.map((s, idx) => {
+                const active = idx === safeSlideIdx;
+                const seen = visitedSlides.includes(idx);
+                const hasDrill = Boolean(s.drill);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className="theater-chapter-btn"
+                    data-active={active ? 'true' : undefined}
+                    data-done={seen ? 'true' : undefined}
+                    onClick={() => goToSlide(idx)}
+                  >
+                    <span className="theater-chapter-btn__num">
+                      {seen && !active ? <Check aria-hidden width={13} height={13} /> : idx + 1}
+                    </span>
+                    <span className="theater-chapter-btn__label">{s.title}</span>
+                    {hasDrill && (
+                      <span className="iv-rail-dot" title="Có câu bấm chọn phản xạ" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
         </div>
       )}
 
@@ -571,6 +585,13 @@ export function LessonPage({ id }: { id: string }) {
   );
 }
 
+const JA_CHAR_RE = /[\u3040-\u30ff\u4e00-\u9faf]/;
+type QuizSourceFilter = 'all' | 'basic' | 'exam';
+
+function isJpd113Question(q: QuizQuestion): boolean {
+  return q.id.startsWith('jpd113-');
+}
+
 function Quiz({
   lesson,
   filterIds,
@@ -586,17 +607,35 @@ function Quiz({
   onRetryWrong: (ids: string[]) => void;
   next?: Lesson;
 }) {
-  const questions = filterIds
-    ? lesson.quiz.filter((q) => filterIds.includes(q.id))
-    : lesson.quiz;
-
+  const [sourceFilter, setSourceFilter] = useState<QuizSourceFilter>('all');
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [finished, setFinished] = useState<{ score: number; total: number } | null>(null);
 
+  const examCount = useMemo(
+    () => lesson.quiz.filter(isJpd113Question).length,
+    [lesson.quiz]
+  );
+  const basicCount = lesson.quiz.length - examCount;
+  const hasExamQuestions = examCount > 0;
+
+  const questions = useMemo(() => {
+    if (filterIds) return lesson.quiz.filter((q) => filterIds.includes(q.id));
+    if (!hasExamQuestions || sourceFilter === 'all') return lesson.quiz;
+    if (sourceFilter === 'exam') return lesson.quiz.filter(isJpd113Question);
+    return lesson.quiz.filter((q) => !isJpd113Question(q));
+  }, [filterIds, hasExamQuestions, lesson.quiz, sourceFilter]);
+
   const total = questions.length;
-  const answered = Object.keys(answers).length;
+  const answered = questions.filter((q) => answers[q.id] !== undefined).length;
   const wrongIds = questions.filter((q) => answers[q.id] !== q.correctIndex).map((q) => q.id);
   const score = total - wrongIds.length;
+
+  const switchFilter = (nextFilter: QuizSourceFilter) => {
+    if (nextFilter === sourceFilter) return;
+    setSourceFilter(nextFilter);
+    setAnswers({});
+    setFinished(null);
+  };
 
   return (
     <section className="quiz" id="cau-hoi" aria-labelledby="cau-hoi-h" style={{ marginTop: 0 }}>
@@ -620,6 +659,38 @@ function Quiz({
         </span>
       </div>
 
+      {!filterIds && hasExamQuestions && (
+        <div className="quiz__filters" role="group" aria-label="Lọc nguồn câu hỏi kiểm tra">
+          <button
+            type="button"
+            className="quiz__filter-btn"
+            aria-pressed={sourceFilter === 'all'}
+            data-active={sourceFilter === 'all' ? 'true' : undefined}
+            onClick={() => switchFilter('all')}
+          >
+            Tất cả <span className="num">({lesson.quiz.length})</span>
+          </button>
+          <button
+            type="button"
+            className="quiz__filter-btn"
+            aria-pressed={sourceFilter === 'basic'}
+            data-active={sourceFilter === 'basic' ? 'true' : undefined}
+            onClick={() => switchFilter('basic')}
+          >
+            Cơ bản <span className="num">({basicCount})</span>
+          </button>
+          <button
+            type="button"
+            className="quiz__filter-btn"
+            aria-pressed={sourceFilter === 'exam'}
+            data-active={sourceFilter === 'exam' ? 'true' : undefined}
+            onClick={() => switchFilter('exam')}
+          >
+            Đề thi JPD113 <span className="num">({examCount})</span>
+          </button>
+        </div>
+      )}
+
       {lesson.checkpoint && !filterIds && (
         <p className="prose-body" style={{ marginBottom: 12 }}>
           Gồm {total} câu đại diện cho các bài trong chặng. Nếu còn câu nhầm, bạn có thể bấm{' '}
@@ -627,17 +698,23 @@ function Quiz({
         </p>
       )}
 
-      {questions.map((q, n) => (
-        <Question
-          key={q.id}
-          q={q}
-          n={n + 1}
-          chosen={answers[q.id]}
-          onChoose={(i) => setAnswers((a) => ({ ...a, [q.id]: i }))}
-        />
-      ))}
+      {questions.length === 0 ? (
+        <p className="muted" style={{ margin: '12px 0 0', fontSize: '0.9rem' }}>
+          Chưa có câu hỏi trong mục lọc này.
+        </p>
+      ) : (
+        questions.map((q, n) => (
+          <Question
+            key={q.id}
+            q={q}
+            n={n + 1}
+            chosen={answers[q.id]}
+            onChoose={(i) => setAnswers((a) => ({ ...a, [q.id]: i }))}
+          />
+        ))
+      )}
 
-      {!finished && (
+      {!finished && total > 0 && (
         <div className="finish">
           <button
             type="button"
@@ -726,6 +803,9 @@ function Question({
 }) {
   const done = chosen !== undefined;
   const right = chosen === q.correctIndex;
+  const sentenceHasJa = q.sentence ? JA_CHAR_RE.test(q.sentence) : false;
+  const passageHasJa = q.passage ? JA_CHAR_RE.test(q.passage) : false;
+
   return (
     <fieldset
       className="question"
@@ -735,20 +815,48 @@ function Question({
         className="question__prompt"
         style={{ padding: 0, float: 'left', width: '100%' }}
       >
-        <span className="num muted">{n}. </span>
-        {q.prompt}
+        <span className="question__prompt-row">
+          <span>
+            <span className="num muted">{n}. </span>
+            {q.prompt}
+          </span>
+          {q.sourceExam && (
+            <span className="question__source">{q.sourceExam}</span>
+          )}
+        </span>
       </legend>
       <div style={{ clear: 'both' }} />
+      {q.passage && (
+        <div
+          className={`question__passage${passageHasJa ? ' jp' : ''}`}
+          lang={passageHasJa ? 'ja' : undefined}
+        >
+          {q.passage}
+        </div>
+      )}
+      {q.imageUrl && (
+        <figure className="question__figure">
+          <img
+            src={q.imageUrl}
+            alt={q.imageAlt ?? 'Hình minh họa câu hỏi'}
+            loading="lazy"
+          />
+          {q.imageAlt && (
+            <figcaption className="question__figcaption">{q.imageAlt}</figcaption>
+          )}
+        </figure>
+      )}
       {q.sentence && (
         <p
-          className={`question__sentence${/[\u3040-\u30ff\u4e00-\u9faf]/.test(q.sentence) ? ' jp' : ''}`}
-          lang={/[\u3040-\u30ff\u4e00-\u9faf]/.test(q.sentence) ? 'ja' : 'en'}
+          className={`question__sentence${sentenceHasJa ? ' jp' : ''}`}
+          lang={sentenceHasJa ? 'ja' : 'en'}
         >
           {q.sentence}
         </p>
       )}
       <div className="options">
         {q.options.map((o, i) => {
+          const optHasJa = JA_CHAR_RE.test(o);
           const state = !done
             ? undefined
             : i === q.correctIndex
@@ -775,7 +883,12 @@ function Question({
                   String.fromCharCode(65 + i)
                 )}
               </span>
-              <span>{o}</span>
+              <span
+                className={`option__text${optHasJa ? ' jp' : ''}`}
+                lang={optHasJa ? 'ja' : undefined}
+              >
+                {o}
+              </span>
             </button>
           );
         })}
